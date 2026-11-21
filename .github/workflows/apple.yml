@@ -3,7 +3,8 @@ name: Apple release
 # The one path to the App Store, run by hand (Actions > Apple release > Run
 # workflow). See docs/RELEASING.md.
 #
-#   1. number   the next build number (one more than App Store Connect's highest)
+#   1. number   the build number = our Android versionCode of this commit (the vault
+#               APK's; asc/next_build.py), checked above App Store Connect's highest
 #   2. ios      runs the app in the iOS Simulator, then builds for iPhone and
 #               iPad, signs, validates and uploads it (TestFlight)
 #      mac      builds a universal Mac app, launches it in the sandbox, signs,
@@ -53,12 +54,14 @@ env:
 
 jobs:
   number:
-    name: Next build number
+    name: Build number (our versionCode)
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.n.outputs.build }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the versionCode is the commit count
       - run: pip install pyjwt cryptography
       - id: n
         run: |

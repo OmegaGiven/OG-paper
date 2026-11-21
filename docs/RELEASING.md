@@ -41,8 +41,9 @@ Actions > **Apple release** > Run workflow, or `gh workflow run apple.yml -R Ome
 
 What it runs, in order:
 
-1. **number**: next build number = App Store Connect's highest build + 1 (`asc/next_build.py`),
-   the same for both platforms, so numbers never go back whichever workflow made the last one.
+1. **number**: build number = our Android versionCode of the commit being built
+   (`asc/next_build.py`, the same for both platforms; see "Build numbers" below). It fails if that
+   is not above App Store Connect's highest build on any platform.
 2. **ios**: Simulator launch test (artifact `ios-simulator`), then build for iPhone and iPad,
    sign, `.ipa`, validate, upload. **mac**: universal build, sandboxed first-launch test
    (artifact `mac-launch-test`), sign, `.pkg`, validate, upload. Both land in TestFlight.
@@ -55,6 +56,14 @@ What it runs, in order:
 After a rejection: fix, publish, run Apple release again with the same version (a new build
 replaces the old), then App Store Connect `action=resubmit`. If it says "already added", wait two
 minutes and run `action=submit`.
+
+**Build numbers**: from 2026-11-21 the iOS (and Mac) build number is our versionCode, the vault
+APK's (`scripts/publish-android-vault.sh`): with N = the commit count, version
+0.(2 + N/250).(N%250) and versionCode 1<<24 | major<<16 | minor<<8 | patch (0.2.237 = 16777965). So
+build B = our release with versionCode B (`python3 packaging/apple/asc/next_build.py --code` prints
+it for HEAD). Earlier builds (1, 2, 3 …) were a plain counter. Google Play keeps its own counter
+(1001, 1002, 1003 …, `scripts/play-release.sh`). Build iOS and Mac of one commit in the same run:
+a second run from the same commit stops (the number is already in App Store Connect).
 
 **App Store Connect** (`asc.yml`), `action`: `status` (read only, the default), `review` (whole
 listing + screenshots as an artifact), `listing` (`shots`/`previews` folders; `files` like
