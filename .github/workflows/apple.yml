@@ -35,7 +35,7 @@ on:
         type: boolean
         default: true
       submit:
-        description: Submit for App Review once the build is attached (release AFTER_APPROVAL: live as soon as Apple approves)
+        description: "Submit for App Review once the build is attached (release AFTER_APPROVAL, live as soon as Apple approves)"
         type: boolean
         default: false
 
