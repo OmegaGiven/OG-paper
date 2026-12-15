@@ -16,10 +16,11 @@ if [ -n "$(git status --porcelain -- web/app crates)" ]; then
   echo "!! uncommitted changes in web/app or crates: commit first so VERSION.txt means something" >&2
   exit 1
 fi
-for f in web/app/*.js web/app/vault/*.js; do node --check "$f"; done
+if command -v node >/dev/null; then for f in web/app/*.js web/app/vault/*.js; do node --check "$f"; done; fi
 if [ -z "${SKIP_BUILD:-}" ]; then
   echo "== building the wasm app on og-host1"
   forge run --on og-host1 --pull web/app/pkg 'set -e
+    for f in web/app/*.js web/app/vault/*.js; do node --check "$f"; done
     rustup target add wasm32-unknown-unknown >/dev/null 2>&1
     command -v wasm-bindgen >/dev/null || cargo install wasm-bindgen-cli --version 0.2.129 --locked
     cargo build --release -p og-paper --lib --target wasm32-unknown-unknown
