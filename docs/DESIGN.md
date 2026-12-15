@@ -18,6 +18,12 @@ Build an open-source infinite canvas that runs on every desktop, laptop, phone a
 
 **Non-goals for v1:** real-time multi-user collaboration, AI features, handwriting OCR, a project-hosted sync service.
 
+## Owner decisions
+
+One rule each, newest wins: date, source task, platforms (web / native / both).
+
+- **Pictures are paper** (2026-12-15, forge #1864, both): every drawing tool (brush, texture, highlighter, write, shapes, text, bucket, eraser) works on a picture or PDF page exactly as on the empty page, and what you draw goes on top of it. Pasting or inserting a picture leaves the drawing tool in your hand. Only Select / Lasso pick, move or resize a picture. The eraser takes the marks and never the picture, also when they are grouped. Highlighter over line art colors the white and keeps the black lines black, on screen and in exports.
+
 ## Where it stands (2026-10-02)
 
 Phase 0 is done ([`PHASE0.md`](PHASE0.md)); Phase 1 milestone M1 is done, plus several features planned for later phases ([`PHASE1.md`](PHASE1.md)).

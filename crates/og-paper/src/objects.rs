@@ -321,9 +321,11 @@ impl Objects {
     }
 
     pub fn alive(&self, scene: &Scene, r: &ObjRef) -> bool {
+        // Any stroke left: the eraser can take marks out of a group and
+        // leave its picture.
         self.strokes(r)
-            .first()
-            .is_some_and(|&s| !scene.strokes[s as usize].deleted)
+            .iter()
+            .any(|&s| !scene.strokes[s as usize].deleted)
     }
 }
 

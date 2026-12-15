@@ -239,16 +239,11 @@ impl App {
         } else {
             let n = job.groups.len();
             self.edit.selection = job.groups;
-            if !self.ui.tool.selects() {
-                self.ui.tool = crate::ui::Tool::Select;
-            }
+            self.picture_placed();
             self.say(if n == 1 {
-                format!("Imported {} — write on it, or drag to move", job.name)
+                format!("Imported {}", job.name)
             } else {
-                format!(
-                    "Imported {n} pages of {} — write on them, or drag to move",
-                    job.name
-                )
+                format!("Imported {n} pages of {}", job.name)
             });
             self.redraw();
             false

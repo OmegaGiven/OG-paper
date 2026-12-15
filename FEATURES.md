@@ -44,8 +44,8 @@ reports features without tests and tests named here that don't exist.
 | EDIT-01 | Undo and redo | Tool button › Undo / Redo; Ctrl+Z / Ctrl+Shift+Z; two-finger tap | W D M | ui:tools-tour, ui:draw-undo, rust:history::tests::undo_redo_add_and_delete, rust:history::tests::undo_redo_replace |
 | EDIT-02 | Select and lasso; move, rotate, scale, duplicate, delete, flip, order | Tool button › Select / Lasso; Selection panel | W D M | ui:tools-tour, rust:objects::tests::rotate_and_scale_ops, rust:edit::tests::point_in_loop |
 | EDIT-03 | Copy, cut and paste inside the app | Ctrl+C / X / V; Menu › Paste | W D M | todo |
-| EDIT-04 | Paste pictures, text and tables from other apps | Ctrl+V; Menu › Paste | W D M | rust:objects::tests::pasted_tables_parse, rust:objects::tests::tables_and_pictures_make_pieces |
-| EDIT-05 | Insert a picture or PDF | Menu › Insert picture / PDF | W D M | rust:images::tests::prepares_and_mips_pictures, rust:pdf::tests::renders_a_page, rust:images::svg_tests::svg_becomes_a_picture |
+| EDIT-04 | Paste pictures, text and tables from other apps | Ctrl+V; Menu › Paste | W D M | rust:objects::tests::pasted_tables_parse, rust:objects::tests::tables_and_pictures_make_pieces, rust:edit::tests::every_drawing_tool_marks_a_pasted_picture, rust:edit::tests::the_eraser_takes_marks_and_leaves_the_picture, ui:draw-on-picture |
+| EDIT-05 | Insert a picture or PDF | Menu › Insert picture / PDF | W D M | rust:images::tests::prepares_and_mips_pictures, rust:pdf::tests::renders_a_page, rust:images::svg_tests::svg_becomes_a_picture, rust:edit::tests::marks_on_a_picture_export_above_it, ui:draw-on-picture |
 | EDIT-06 | Crop pictures | Select a picture › Crop | W D M | rust:crop::tests::crop_round_trips_through_the_full_box |
 | EDIT-07 | Sticker library (save a selection, place it again) | Menu › Library; Selection panel › Add to library | W D M | rust:library::tests::stickers_round_trip, todo |
 | EDIT-08 | Delete button on a selection (a ✕ off its top right corner, clear of the handles) | Select › ✕ | W D M | ui:delete-button |

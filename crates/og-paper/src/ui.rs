@@ -99,6 +99,15 @@ impl Tool {
         matches!(self, Tool::Select | Tool::Lasso)
     }
 
+    /// Tools that mark the page: ink, shapes, text, fills and the eraser.
+    pub fn marks(self) -> bool {
+        self.brush().is_some()
+            || matches!(
+                self,
+                Tool::Eraser | Tool::Shapes | Tool::Text | Tool::Bucket
+            )
+    }
+
     /// Tools with settings in the tool panel.
     fn has_panel(self) -> bool {
         self.brush().is_some()

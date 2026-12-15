@@ -368,8 +368,24 @@ impl App {
         // What the fill must stay inside: lines, and letters. Highlighter,
         // pictures and other fills don't count.
         let mut zs: Vec<(u32, f64, [f64; 4])> = Vec::new();
+        let mut pics: Vec<(f64, [f64; 4])> = Vec::new();
         for inst in &self.draw.strokes {
             let s = &self.scene.strokes[inst.stroke as usize];
+            if !s.deleted
+                && self.objs.image_of.contains_key(&inst.stroke)
+                && ogpaper_core::layer_of(s.z) == self.scene.layer
+            {
+                let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+                for q in self.scene.stroke_points(inst.stroke) {
+                    let c = to([
+                        inst.ox as f64 + q[0] as f64 * inst.scale as f64,
+                        inst.oy as f64 + q[1] as f64 * inst.scale as f64,
+                    ]);
+                    lo = [lo[0].min(c[0]), lo[1].min(c[1])];
+                    hi = [hi[0].max(c[0]), hi[1].max(c[1])];
+                }
+                pics.push((s.z, [lo[0], lo[1], hi[0], hi[1]]));
+            }
             if s.deleted || s.brush == Brush::Highlighter || s.color.to_le_bytes()[3] == 0 {
                 continue;
             }
@@ -496,6 +512,12 @@ impl App {
         } else {
             self.scene.top() + 1.0
         };
+        // Never hidden under a picture there, even when a line around it is.
+        let z = pics
+            .iter()
+            .filter(|e| near(&e.1))
+            .map(|e| e.0 + 0.5)
+            .fold(z, f64::max);
         // Trace tile by tile into polygons, back in camera units.
         let ink = self.ui.fill;
         let [r, g, b, a] = ink.rgba();

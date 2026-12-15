@@ -1520,7 +1520,15 @@ impl App {
         let at = self.px_to_cam(self.cursor);
         let off = [at[0] - (lo[0] + hi[0]) * 0.5, at[1] - (lo[1] + hi[1]) * 0.5];
         self.duplicate(&clip, off);
-        if !self.ui.tool.selects() {
+        let pictures = clip.iter().any(|r| {
+            self.objs
+                .strokes(r)
+                .iter()
+                .any(|s| self.objs.image_of.contains_key(s))
+        });
+        if pictures {
+            self.picture_placed();
+        } else if !self.ui.tool.selects() {
             self.ui.tool = Tool::Select;
         }
     }
@@ -1569,6 +1577,14 @@ impl App {
         }
     }
 
+    /// After a picture (or PDF) lands: a drawing tool stays in hand, so the
+    /// next stroke marks the picture; any other tool becomes Select.
+    pub(crate) fn picture_placed(&mut self) {
+        if !self.ui.tool.selects() && !self.ui.tool.marks() {
+            self.ui.tool = Tool::Select;
+        }
+    }
+
     /// Put a picture on the canvas at its own size (at most 60% of the screen).
     pub(crate) fn insert_image(&mut self, asset: crate::images::Asset, at: Option<[f64; 2]>) {
         let at = self.drop_point(at);
@@ -1581,6 +1597,7 @@ impl App {
         let id = crate::images::id_of(&asset.bytes);
         self.objs.images.entry(id).or_insert(asset);
         let ppc = self.cam.ppc();
+        let tool = self.ui.tool;
         self.insert(ObjData::Image {
             id,
             geom: Geom {
@@ -1593,7 +1610,9 @@ impl App {
             crop: objects::FULL_CROP,
             adjust: objects::NO_ADJUST,
         });
-        self.say("Picture added — drag to move, corners to resize");
+        self.ui.tool = tool;
+        self.picture_placed();
+        self.say("Picture added");
     }
 
     /// Pasted text: a table if it looks like one (spreadsheet cells or a
@@ -2077,6 +2096,189 @@ fn merge_shape(st: &mut shapes::ShapeStyle, b: &shapes::ShapeStyle, a: &shapes::
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    /// An app 800 x 600 px with the pen in hand and a white picture with a
+    /// black bar (line art) pasted in the middle.
+    fn with_picture() -> App {
+        let mut app = App::new(None);
+        app.cam = crate::home_camera();
+        app.size_override = Some([800.0, 600.0]);
+        app.ui.tool = Tool::Pen;
+        let img = image::RgbaImage::from_fn(300, 300, |x, _| {
+            if (140..160).contains(&x) {
+                image::Rgba([0, 0, 0, 255])
+            } else {
+                image::Rgba([255, 255, 255, 255])
+            }
+        });
+        app.insert_image(crate::images::from_rgba(img).unwrap(), Some([400.0, 300.0]));
+        look(&mut app);
+        app
+    }
+
+    fn look(app: &mut App) {
+        ogpaper_core::query(
+            &app.scene,
+            &app.cam,
+            800.0,
+            600.0,
+            crate::VIEW,
+            &mut app.draw,
+        );
+    }
+
+    fn drag(app: &mut App, a: [f64; 2], b: [f64; 2]) {
+        app.begin(a, 1.0);
+        for i in 1..=10 {
+            let t = |i: f64| {
+                [
+                    a[0] + (b[0] - a[0]) * i / 10.0,
+                    a[1] + (b[1] - a[1]) * i / 10.0,
+                ]
+            };
+            app.moved(t(i as f64 - 1.0), t(i as f64), 1.0);
+        }
+        app.end(false);
+        look(app);
+    }
+
+    fn picture(app: &App) -> u32 {
+        *app.objs.image_of.keys().next().unwrap()
+    }
+
+    /// Strokes on the page drawn above the picture.
+    fn above(app: &App) -> usize {
+        let pic = picture(app);
+        let at = app.draw.strokes.iter().position(|i| i.stroke == pic);
+        app.draw.strokes.len() - 1 - at.expect("the picture is drawn")
+    }
+
+    #[test]
+    fn every_drawing_tool_marks_a_pasted_picture() {
+        for tool in [
+            Tool::Pen,
+            Tool::Texture,
+            Tool::Highlighter,
+            Tool::Shapes,
+            Tool::Write,
+        ] {
+            let mut app = with_picture();
+            assert_eq!(app.ui.tool, Tool::Pen, "pasting keeps the pen in hand");
+            app.ui.tool = tool;
+            let pic = picture(&app);
+            let was = app.scene.stroke_points(pic).to_vec();
+            // Starting on the picture, and crossing into it from outside.
+            drag(&mut app, [330.0, 250.0], [460.0, 330.0]);
+            let one = above(&app);
+            assert!(one >= 1, "{tool:?} draws above the picture");
+            drag(&mut app, [200.0, 300.0], [450.0, 320.0]);
+            assert!(above(&app) > one, "{tool:?} crosses onto it");
+            assert!(!app.scene.strokes[pic as usize].deleted);
+            assert_eq!(app.scene.stroke_points(pic), was, "it did not move");
+            app.undo_redo(false);
+            look(&mut app);
+            assert_eq!(above(&app), one, "undo takes the last mark only");
+        }
+        // Not a drawing tool: the picture comes selected, as before.
+        let mut app = with_picture();
+        app.ui.tool = Tool::Hand;
+        let img = image::RgbaImage::from_pixel(9, 9, image::Rgba([9, 9, 9, 255]));
+        app.insert_image(crate::images::from_rgba(img).unwrap(), None);
+        assert_eq!(app.ui.tool, Tool::Select);
+    }
+
+    #[test]
+    fn the_eraser_takes_marks_and_leaves_the_picture() {
+        let mut app = with_picture();
+        drag(&mut app, [330.0, 250.0], [460.0, 250.0]);
+        drag(&mut app, [330.0, 350.0], [460.0, 350.0]);
+        assert_eq!(above(&app), 2);
+        app.ui.tool = Tool::Eraser;
+        drag(&mut app, [400.0, 200.0], [400.0, 300.0]);
+        assert_eq!(above(&app), 1, "only the mark it went over");
+        app.undo_redo(false);
+        look(&mut app);
+        assert_eq!(above(&app), 2, "undo brings it back");
+        // Grouped with its marks: the same, and the group stays one thing.
+        let pic = picture(&app);
+        app.edit.selection = vec![
+            app.objs.obj_of(pic),
+            ObjRef::Ink(pic + 1),
+            ObjRef::Ink(pic + 2),
+        ];
+        app.ui.tool = Tool::Select;
+        app.group_selection();
+        look(&mut app);
+        let [b] = app.edit.selection[..] else {
+            panic!("one group")
+        };
+        app.ui.tool = Tool::Eraser;
+        drag(&mut app, [400.0, 200.0], [400.0, 300.0]);
+        assert_eq!(above(&app), 1);
+        assert!(app.objs.alive(&app.scene, &b));
+    }
+
+    #[test]
+    fn a_bucket_fill_shows_on_the_picture() {
+        let mut app = App::new(None);
+        app.cam = crate::home_camera();
+        app.size_override = Some([800.0, 600.0]);
+        // A closed outline drawn first, then a picture over it.
+        app.run_commands(&serde_json::json!([
+            {"add": "shape", "kind": "rect", "x": -60, "y": -60, "w": 120, "h": 120, "color": "#000000"}
+        ]));
+        app.ui.tool = Tool::Bucket;
+        let img = image::RgbaImage::from_pixel(300, 300, image::Rgba([255, 255, 255, 255]));
+        app.insert_image(crate::images::from_rgba(img).unwrap(), Some([400.0, 300.0]));
+        look(&mut app);
+        assert_eq!(above(&app), 0);
+        app.bucket_fill([400.0, 300.0]);
+        look(&mut app);
+        assert!(above(&app) >= 1, "the fill is above the picture");
+    }
+
+    #[test]
+    fn marks_on_a_picture_export_above_it() {
+        let mut app = with_picture();
+        app.ui.tool = Tool::Highlighter;
+        app.ui.highlighter.color = egui::Color32::from_rgb(255, 214, 0);
+        drag(&mut app, [330.0, 250.0], [460.0, 250.0]);
+        let opts = crate::export::Opts {
+            selection: false,
+            background: true,
+            scale: 1.0,
+        };
+        let svg = app.export(crate::export::Format::Svg, &opts).unwrap();
+        let svg = String::from_utf8(svg).unwrap();
+        let (pic, ink) = (svg.find("<image"), svg.find("mix-blend-mode:darken"));
+        assert!(pic.is_some() && ink > pic, "{pic:?} {ink:?}");
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let png = app.export(crate::export::Format::Png, &opts).unwrap();
+            let im = image::load_from_memory(&png).unwrap().to_rgba8();
+            let yellow = |p: &image::Rgba<u8>| p.0[0] > 240 && p.0[2] < 160;
+            let n = im.pixels().filter(|p| yellow(p)).count();
+            assert!(n > 500, "colored where the picture is white: {n}");
+            // The black line art stays black under it.
+            let row = im.rows().find(|r| r.clone().any(yellow)).unwrap();
+            assert!(row.clone().any(|p| p.0[0] < 40), "the bar shows through");
+        }
+        // Saved and opened again (also what a guest is sent): same order.
+        let bytes = crate::snapshot::encode(
+            &app.scene,
+            &app.cam,
+            &app.timeline,
+            &[],
+            &app.objs,
+            &app.share.copy_log(),
+        );
+        let snap = crate::snapshot::decode(&bytes, 600.0).unwrap();
+        app.scene = snap.scene;
+        app.objs = snap.objs;
+        look(&mut app);
+        assert_eq!(above(&app), 1);
+    }
+
     #[test]
     fn point_in_loop() {
         // A U shape: the notch is outside.

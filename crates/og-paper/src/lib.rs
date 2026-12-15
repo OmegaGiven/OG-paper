@@ -715,10 +715,19 @@ impl App {
             [p[0] as f32, p[1] as f32],
             (ERASER_PT * self.ppp()) as f32,
         );
-        // A shape or text goes as a whole (not on a locked layer).
+        // A shape or text goes as a whole (not on a locked layer). Pictures
+        // are paper: only the marks on them go, also when grouped with one.
+        let is_pic = |s: &u32| self.objs.image_of.contains_key(s);
         let mut ids = Vec::new();
-        for id in hits.into_iter().filter(|&id| self.scene.editable(id)) {
-            ids.extend_from_slice(self.objs.strokes(&self.objs.obj_of(id)));
+        for id in hits
+            .into_iter()
+            .filter(|id| self.scene.editable(*id) && !is_pic(id))
+        {
+            let mut obj = self.objs.obj_of(id);
+            if self.objs.strokes(&obj).iter().any(is_pic) {
+                obj = self.objs.own_obj(id);
+            }
+            ids.extend_from_slice(self.objs.strokes(&obj));
         }
         for id in ids {
             if self.scene.delete(id) {

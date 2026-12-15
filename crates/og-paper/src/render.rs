@@ -1852,7 +1852,9 @@ impl Build<'_> {
                             .get(&i.stroke)
                             .copied()
                             .unwrap_or(crate::objects::NO_ADJUST);
+                        // Highlighter from before the picture stays under it.
                         self.flush();
+                        self.flush_hl();
                         self.ops.push(Op::Pic(self.pics.len()));
                         self.pics.push((
                             id,
