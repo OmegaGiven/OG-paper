@@ -36,6 +36,7 @@ forge run --on og-host1 --pull target/release/apk "set -e
   sed -i '0,/^version = .*/s//version = \"$name\"/' crates/og-paper/Cargo.toml
   export CARGO_APK_RELEASE_KEYSTORE=\$ks CARGO_APK_RELEASE_KEYSTORE_PASSWORD=\"\$(cat \$pw)\"
   [ -d /cache/android/sdk/platforms/android-34 ] || yes | /cache/android/sdk/cmdline-tools/*/bin/sdkmanager 'platforms;android-34' >/dev/null
+  rustup target add aarch64-linux-android >/dev/null 2>&1
   command -v cargo-apk >/dev/null || cargo install cargo-apk --locked 2>&1 | tail -1
   cargo apk build -p og-paper --release --lib 2>&1 | grep -vE '^\s+(Compiling|Downloaded|Downloading)' | tail -5
   git checkout -- crates/og-paper/Cargo.toml 2>/dev/null || sed -i '0,/^version = .*/s//version = \"0.1.0\"/' crates/og-paper/Cargo.toml"
