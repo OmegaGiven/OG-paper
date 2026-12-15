@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Puts an OG Paper release (product og-paper) on the update mirror, signed and leak-audited by
-# og-vault's package/release-app.sh (signs on og-host2; the release key never leaves it).
+# og-vault's package/release-app.sh (signs on og-host1; the release key never leaves it).
 #   scripts/release-mirror.sh [--public] [--apk] ["notes"]
-#     default   the PRIVATE mirror: og-host2 apps/og-mirror-private/site,
-#               https://og-host2.tail6c6721.ts.net:8499 (tailnet only)
-#     --public  the PUBLIC mirror (og-host2 apps/og-mirror/site = ogstudio.org/releases); the
+#     default   the PRIVATE mirror: og-host1 apps/og-mirror-private/site,
+#               https://og-host1.tail6c6721.ts.net:8499 (tailnet only)
+#     --public  the PUBLIC mirror (og-host1 apps/og-mirror/site = ogstudio.org/releases); the
 #               owner's rule: every deploy reaches it. The demo vault follows it:
 #               ssh root@192.168.0.138 'sh /var/lib/og-host/apps/og-vault-demo/src/deploy/demo/follow.sh'
 #     --apk     include the Android app: the APK scripts/publish-android-vault.sh built for this
@@ -14,16 +14,16 @@
 # The web build is web/app with its wasm (web/app/pkg: build it first, e.g. scripts/build-web.sh
 # or scripts/deploy-vault-web.sh) and no vault default, so a vault anywhere can serve it.
 set -euo pipefail
-MIRROR_URL=https://og-host2.tail6c6721.ts.net:8499
+MIRROR_URL=https://og-host1.tail6c6721.ts.net:8499
 export OGV_MIRROR_DIR=/var/lib/og-host/apps/og-mirror-private/site
 if [ "${1:-}" = --public ]; then
   shift
-  MIRROR_URL=https://og-host2.tail6c6721.ts.net:8498
+  MIRROR_URL=https://og-host1.tail6c6721.ts.net:8498
   export OGV_MIRROR_DIR=/var/lib/og-host/apps/og-mirror/site
 fi
 apk=0
 if [ "${1:-}" = --apk ]; then apk=1; shift; fi
-OGV_GIT=${OGV_GIT:-https://og-host2.tail6c6721.ts.net/git/og-vault.git}
+OGV_GIT=${OGV_GIT:-https://forge.tail6c6721.ts.net/git/og-vault.git}
 cd "$(dirname "$0")/.."
 if [ -n "$(git status --porcelain -- web/app crates Cargo.toml Cargo.lock)" ]; then
   echo "!! uncommitted changes in web/app or crates: commit first so the release means something" >&2

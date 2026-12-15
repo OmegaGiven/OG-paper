@@ -93,7 +93,7 @@ there.
   `/var/lib/og-host/apps/og-vault/dist/og-paper/web`, served at
   `https://og-host1.tail6c6721.ts.net:8610/paper/`. The public app (ogstudio.org, `web-dist`) is
   not touched.
-- Android, private mirror only: `scripts/publish-android-vault.sh "notes"` builds on og-host2
+- Android, private mirror only: `scripts/publish-android-vault.sh "notes"` builds on og-host1
   (key `/cache/android/keys/og-paper.keystore`, made on first use), publishes to og-host1
   `dist/og-paper/{og-paper.apk,release.json}`, served at `/api/v1/apps/paper/android(.apk)` and on
   the vault's Home/Connect. Versions `0.<2+n/250>.<n%250>` from the commit count, so each build

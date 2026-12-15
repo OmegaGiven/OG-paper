@@ -125,7 +125,7 @@ If the upload key is lost (og-host2 cache wiped), Play Console > App signing > U
 *Request reset* with a new key; the app signing key is Google's, so installs keep updating.
 
 The private vault mirror (`scripts/publish-android-vault.sh`) signs with its own key
-(`og-paper.keystore` on og-host2). A Play install is signed by Google's key, so switching a
+(`og-paper.keystore` on og-host1). A Play install is signed by Google's key, so switching a
 device between Play and the mirror needs one uninstall.
 
 ### Settings that must stay

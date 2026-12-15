@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Builds the OG Paper Android app on og-host2's forge runner and publishes it on our
+# Builds the OG Paper Android app on og-host1's forge runner and publishes it on our
 # private mirror: og-host1 /var/lib/og-host/apps/og-vault/dist/og-paper/{og-paper.apk,release.json},
 # which the vault serves at /api/v1/apps/paper/android(.apk) and lists on Home/Connect.
 # The update mirrors (private, public) are scripts/release-mirror.sh [--public] --apk, after this.
 #   scripts/publish-android-vault.sh "What changed"
-# Signed with og-host2's /cache/android/keys/og-paper.keystore (made on first use), so every
+# Signed with og-host1's /cache/android/keys/og-paper.keystore (made on first use), so every
 # build installs over the last one. An APK from GitHub's CI has another key: uninstall that
 # one once before installing from the vault.
 set -euo pipefail
@@ -21,9 +21,9 @@ count="$(git rev-list --count HEAD)"
 name="0.$((2 + count / 250)).$((count % 250))"
 notes="${1:-$(git log -1 --format=%s)}"
 
-echo "== building OG Paper $name on og-host2"
+echo "== building OG Paper $name on og-host1"
 rm -rf target/release/apk
-forge run --on og-host2 --no-fallback --pull target/release/apk "set -e
+forge run --on og-host1 --pull target/release/apk "set -e
   . /cache/android/env.sh; unset ANDROID_SDK_ROOT
   export ANDROID_NDK_ROOT=/cache/android/sdk/ndk/27.2.12479018 PATH=/cache/cargo/bin:\$PATH
   ks=/cache/android/keys/og-paper.keystore pw=/cache/android/keys/og-paper.pass
@@ -35,6 +35,7 @@ forge run --on og-host2 --no-fallback --pull target/release/apk "set -e
   fi
   sed -i '0,/^version = .*/s//version = \"$name\"/' crates/og-paper/Cargo.toml
   export CARGO_APK_RELEASE_KEYSTORE=\$ks CARGO_APK_RELEASE_KEYSTORE_PASSWORD=\"\$(cat \$pw)\"
+  command -v cargo-apk >/dev/null || cargo install cargo-apk --locked 2>&1 | tail -1
   cargo apk build -p og-paper --release --lib 2>&1 | grep -vE '^\s+(Compiling|Downloaded|Downloading)' | tail -5
   git checkout -- crates/og-paper/Cargo.toml 2>/dev/null || sed -i '0,/^version = .*/s//version = \"0.1.0\"/' crates/og-paper/Cargo.toml"
 apk=target/release/apk/og-paper.apk
