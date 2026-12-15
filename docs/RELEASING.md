@@ -17,16 +17,12 @@ Google Play releases run from the forge itself (`scripts/play-release.sh`), no p
 | GitHub release | `release.yml` (tag `v*`) | every platform's files on a GitHub release |
 | Private Android mirror | `scripts/publish-android-vault.sh` | APK on the vault (og-host1), not a store |
 
-**State (2026-11-21, kit 0.20.1 symbol-only icon, commit `708ebc0`, version 0.2.236):** vault web and
-vault APK 0.2.236 are live. NOT done (og-host2 kept crashing during builds): private and public
-mirror (`scripts/release-mirror.sh --apk`, then `--public --apk`, then the demo vault's `follow.sh`;
-the private run's leak audit was cut off, staging left in og-host2 `apps/og-mirror/build/og-paper-0.2.236`),
-Play 1.3 (1003) (`scripts/play-release.sh --version 1.3 --track alpha --notes
-packaging/apple/appstore/whats-new-1.3.txt`, then put 1003 on internal too), and iOS 1.3: `apple.yml` did
-not parse on GitHub (an unquoted colon in the `submit` input, from `2c2335d`); fixed in the next commit,
-which needs push + `forge publish og-paper`, then `gh workflow run apple.yml -R OmegaGiven/OG-paper
--f ios_version=1.3 -f mac_version= -f whats_new=whats-new.txt -f submit=true`. App Store: iOS 1.2 live,
-Mac 1.2 waiting for review (Mac icon unchanged). Play: alpha 1.2 (1002), internal 1.0 (1001).
+**State (2026-12-15, task #1864, draw on pictures, APK 0.2.247):** vault web and vault APK are live
+(both built on og-host1). NOT done: the private and public mirrors (`scripts/release-mirror.sh --apk`,
+then `--public --apk`): the leak audit in og-vault `package/leak-audit.py` reads two word lists inside
+the APK's `libog_paper.so` (SVG attribute names, `ma` + `sk-border-…`; locale codes, `sk-SK…`) as API
+keys; it needs an exception there. The stores and the public web (`web-dist`) do not have this change:
+App Store iOS is 1.2, Play closed testing 1.5 (1005), internal 1.4. They wait for the owner's yes.
 
 ## Apple: one path
 
