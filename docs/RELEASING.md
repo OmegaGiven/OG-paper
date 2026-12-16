@@ -104,10 +104,11 @@ scripts/play-release.sh --version 1.1 --draft         # leave the release as a d
 ```
 
 1. Version code = highest bundle Play has + 1 (at least 1000).
-2. Builds and signs the `.aab` on og-host2's forge runner (`scripts/android-aab.sh`: cargo-apk →
+2. Builds and signs the `.aab` on og-host1's forge runner (`scripts/android-aab.sh`: cargo-apk →
    aapt2 → bundletool → jarsigner; target API 36). The upload key is
-   `/cache/android/keys/og-paper-upload.keystore` (+ `.pass`) on og-host2, root-only, never
-   copied off the runner.
+   `/cache/android/keys/og-paper-upload.keystore` (+ `.pass`) on og-host1 (`apps/forge-runner/cache/android/keys/`), root-only, never
+   copied off the runner. Moved from og-host2 on 2026-11-24 (sha256 equal, re-checked 2026-12-16, task #1904); the
+   og-host2 copy is still there and can be removed. First Play build from og-host1: 1.0 (1006), internal.
 3. Uploads through the forge's store API with credential `play-main` (service account
    `og-forge@omegagiven.iam.gserviceaccount.com`, key sealed in the forge vault; Play
    permissions: release to production and testing, manage testing tracks), puts it on the track
@@ -117,7 +118,7 @@ Production is never set by the script: promote a tested release in Play Console.
 the forge token for og-paper can run it. The script calls the forge HTTP API directly because the
 installed `forge store call` (0.2.0) answers 404.
 
-If the upload key is lost (og-host2 cache wiped), Play Console > App signing > Upload key >
+If the upload key is lost (og-host1 cache wiped), Play Console > App signing > Upload key >
 *Request reset* with a new key; the app signing key is Google's, so installs keep updating.
 
 The private vault mirror (`scripts/publish-android-vault.sh`) signs with its own key

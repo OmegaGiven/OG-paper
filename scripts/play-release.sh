@@ -7,9 +7,10 @@
 #
 # 1. Next version code = highest bundle Play has + 1 (at least 1000), read
 #    through the forge's Play credential (PLAY_CRED, default play-main).
-# 2. Builds and signs the .aab on og-host2's forge runner with the upload key
-#    /cache/android/keys/og-paper-upload.keystore (made there on first use;
-#    it never leaves the runner). Comes back as ./og-paper.aab.
+# 2. Builds and signs the .aab on og-host1's forge runner (signing builds never
+#    run on og-host2) with the upload key
+#    /cache/android/keys/og-paper-upload.keystore (moved there 2026-11-24, then
+#    verified 2026-12-16; it never leaves the runner). Comes back as ./og-paper.aab.
 # 3. Uploads it through the forge store API (the forge signs the request; the
 #    service-account key stays in its encrypted store), puts it on the track
 #    and commits the edit.
@@ -91,7 +92,7 @@ print(max([b["versionCode"] for b in json.load(sys.stdin).get("bundles", [])] or
   fi
 fi
 
-echo "== building $PKG $version ($code) on og-host2"
+echo "== building $PKG $version ($code) on og-host1"
 runner=$(mktemp)
 trap 'rm -f "$runner"' EXIT
 cat > "$runner" <<EOF
@@ -99,19 +100,13 @@ set -euo pipefail
 . /cache/android/env.sh; unset ANDROID_SDK_ROOT
 export ANDROID_NDK_ROOT=/cache/android/sdk/ndk/27.2.12479018 PATH=/cache/cargo/bin:\$PATH
 ks=/cache/android/keys/og-paper-upload.keystore pw=/cache/android/keys/og-paper-upload.pass
-if [ ! -f \$ks ]; then
-  umask 077
-  head -c 32 /dev/urandom | base64 | tr -d '/+=' > \$pw
-  keytool -genkeypair -keystore \$ks -storetype PKCS12 -storepass "\$(cat \$pw)" -alias upload \
-    -keyalg RSA -keysize 4096 -validity 20000 -dname 'CN=OG Paper upload,O=OG Studio' >/dev/null
-  echo "   made upload key \$ks"
-fi
+[ -f \$ks ] || { echo "!! no upload key \$ks on this runner (never make a new one: Play knows this one)" >&2; exit 1; }
 export KEYSTORE=\$ks KEYSTORE_PASSWORD="\$(cat \$pw)" KEY_ALIAS=upload
 rm -f og-paper.aab
 scripts/android-aab.sh "$version" "$code" og-paper.aab
 EOF
 rm -f og-paper.aab
-forge run --on og-host2 --no-fallback --pull og-paper.aab --script "$runner"
+forge run --on og-host1 --no-fallback --pull og-paper.aab --script "$runner"
 [ -f og-paper.aab ] || { echo "!! no og-paper.aab came back" >&2; exit 1; }
 [ -n "$build_only" ] && { echo "-> og-paper.aab ($code), not uploaded"; exit 0; }
 
