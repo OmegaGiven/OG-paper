@@ -57,7 +57,7 @@ Cloudflare Worker package mounted by omegagiven.com/ogstudio.org: `src/api.js` (
 | --- | --- | --- |
 | Sign-in (OG Studio or vault), profiles, switching | [VAULT.md](VAULT.md) | `og-vault.js`, `og-hosted.js`, `account.rs` |
 | Sync, offline merge, rooms | [SHARING.md](SHARING.md), [HOSTED.md](HOSTED.md) | `share.rs`, `net.rs`, `hosted/src/room.js` (vault: og-vault `paper.rs`) |
-| Self-hosted server | README "Run your own server" | `relay.rs`, `hub*.rs`, `Dockerfile` |
+| Self-hosted server | README "Run your own server", [SHARING.md](SHARING.md) (who sees the view link, sign-in limits) | `relay.rs`, `hub*.rs`, `Dockerfile`; test `tests/server/public-view.py BINARY` |
 | Store releases (App Store, Google Play, GitHub) | [RELEASING.md](RELEASING.md) | `.github/workflows/apple.yml`, `asc.yml`, `play.yml`, `release.yml`; `packaging/apple/asc/`, `packaging/android/`, `scripts/android-aab.sh`, `scripts/play-release.sh` |
 
 Security: [SECURITY-AUDIT.md](SECURITY-AUDIT.md) (current pass, open owner items), [LAUNCH-AUDIT.md](LAUNCH-AUDIT.md) (hosted server).

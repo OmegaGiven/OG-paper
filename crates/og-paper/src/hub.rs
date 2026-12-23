@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 
 use web_time::{Duration, Instant};
 
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use crate::hubconsole::{Console, HubOp, PageOp, Role};
@@ -57,11 +58,40 @@ enum Conn {
     /// On page `canvas`.
     Page(u128),
     /// In the directory (apps' Pages list), signed in to an account or
-    /// not.
-    Dir(Option<(Role, String)>),
+    /// not; while a password is being checked, what it sent meanwhile.
+    Dir(Option<(Role, String)>, Option<Vec<Vec<u8>>>),
     /// The automation API: whether it may change things (once signed in),
     /// and the pages it watches.
     Api(Option<bool>, HashSet<u128>),
+}
+
+/// A password checked off the main loop: whose connection, and the answer.
+enum Checked {
+    /// To draw on a page.
+    Page(u64, u128, String, Result<Role, &'static str>),
+    /// To the directory: the role and the token to keep.
+    Dir(u64, String, Result<(Role, String), &'static str>),
+}
+
+/// Most messages kept for a directory connection while it signs in.
+const WAITING_MAX: usize = 64;
+
+/// Whether anyone reaching the server may see its view link and page names
+/// (`OGP_PUBLIC_VIEW`, on unless set to something else): fine at home, not
+/// for a server the internet can reach.
+fn public_view(setting: Option<&str>) -> bool {
+    let v = setting.unwrap_or("").trim().to_ascii_lowercase();
+    matches!(v.as_str(), "" | "on" | "1" | "true" | "yes")
+}
+
+/// The answer to an app with only the server's address asking for its view
+/// key.
+fn view_answer(public_view: bool, view_token: &str) -> Vec<u8> {
+    if public_view {
+        format!("OG-PAPER:VIEW {view_token}").into_bytes()
+    } else {
+        b"OG-PAPER:VIEW-OFF".to_vec()
+    }
 }
 
 fn index_path(dir: &Path) -> PathBuf {
@@ -185,6 +215,10 @@ pub fn run(dir: PathBuf, port: u16, public: Option<String>) {
         keys.view_token()
     );
     println!("Add it in OG Paper: Pages > Add server. Keep it private: it opens every page.");
+    let public_view = public_view(std::env::var("OGP_PUBLIC_VIEW").ok().as_deref());
+    if !public_view {
+        println!("The view link and page names need a sign-in or a key (OGP_PUBLIC_VIEW).");
+    }
     // The page a browser sees at the server's address (see `hubpage`), and
     // the sign-in console under /console (see `hubconsole`).
     let console = Arc::new(Mutex::new(Console::load(&dir)));
@@ -217,6 +251,10 @@ pub fn run(dir: PathBuf, port: u16, public: Option<String>) {
             if path.trim_end_matches('/') == "/mcp" {
                 return crate::mcp::handle(req, (&mcp_edit, &mcp_view), &mcp_jobs, &name);
             }
+            // Checking a password takes a while: nothing is held meanwhile.
+            if path == "/login" && req.method == "POST" {
+                return crate::hubconsole::login(&console, req, &name);
+            }
             if path == "/login"
                 || path == "/logout"
                 || path == "/console"
@@ -245,6 +283,7 @@ pub fn run(dir: PathBuf, port: u16, public: Option<String>) {
                 pages,
                 web_app: has_web_app,
                 account,
+                public_view,
             };
             let nav = console
                 .lock()
@@ -274,6 +313,9 @@ pub fn run(dir: PathBuf, port: u16, public: Option<String>) {
     let mut pages: HashMap<u128, Page> = HashMap::new();
     let view_token = keys.view_token();
     let mut conns: HashMap<u64, Conn> = HashMap::new();
+    let (checked_tx, checked_rx) = std::sync::mpsc::channel::<Checked>();
+    // Connections to pages with a password being checked: one at a time.
+    let mut checking: HashSet<u64> = HashSet::new();
     loop {
         // What the console changed: rename or stop serving open pages.
         if let Ok(mut c) = console.try_lock() {
@@ -302,6 +344,32 @@ pub fn run(dir: PathBuf, port: u16, public: Option<String>) {
             );
             let _ = job.reply.send(reply);
         }
+        while let Ok(done) = checked_rx.try_recv() {
+            match done {
+                Checked::Page(id, canvas, user, r) => {
+                    checking.remove(&id);
+                    signed_in(&server, canvas, id, &user, r);
+                }
+                Checked::Dir(id, user, r) => {
+                    if let Some(Conn::Dir(account, waiting)) = conns.get_mut(&id) {
+                        account_reply(&server, &keys, account, id, user, r);
+                        let queued = waiting.take().unwrap_or_default();
+                        for b in queued {
+                            dir_data(
+                                &dir,
+                                &keys,
+                                &server,
+                                &console,
+                                (account, waiting),
+                                &checked_tx,
+                                id,
+                                b,
+                            );
+                        }
+                    }
+                }
+            }
+        }
         for ev in server.poll() {
             match ev {
                 Ev::Open(id) => {
@@ -324,27 +392,34 @@ pub fn run(dir: PathBuf, port: u16, public: Option<String>) {
                             conns.insert(id, Conn::Api(None, HashSet::new()));
                         }
                         None => {
-                            conns.insert(id, Conn::Dir(None));
+                            conns.insert(id, Conn::Dir(None, None));
                         }
                     }
                 }
                 Ev::Data(id, b) => match conns.get_mut(&id) {
                     Some(Conn::Page(c)) => {
-                        if sign_in(&console, &server, *c, id, &b) {
+                        if sign_in(&console, &server, &mut checking, &checked_tx, *c, id, &b) {
                             continue;
                         }
                         if let Some(p) = pages.get_mut(c) {
                             p.app.net_event(Ev::Data(id, b));
                         }
                     }
-                    // An app with only the address: the view key (the same
-                    // the server's home page shows anyone).
-                    Some(Conn::Dir(_)) if b == b"OG-PAPER:VIEW?" => {
-                        server.send(id, format!("OG-PAPER:VIEW {view_token}").into_bytes());
+                    // An app with only the address: the view key (when the
+                    // server's home page shows it to anyone too).
+                    Some(Conn::Dir(..)) if b == b"OG-PAPER:VIEW?" => {
+                        server.send(id, view_answer(public_view, &view_token));
                     }
-                    Some(Conn::Dir(account)) => {
-                        directory(&dir, &keys, &server, &console, account, id, &b)
-                    }
+                    Some(Conn::Dir(account, waiting)) => dir_data(
+                        &dir,
+                        &keys,
+                        &server,
+                        &console,
+                        (account, waiting),
+                        &checked_tx,
+                        id,
+                        b,
+                    ),
                     Some(Conn::Api(edit, watch)) => {
                         let reply = api(
                             &dir,
@@ -363,6 +438,7 @@ pub fn run(dir: PathBuf, port: u16, public: Option<String>) {
                     None => {}
                 },
                 Ev::Closed(id, why) => {
+                    checking.remove(&id);
                     if let Some(Conn::Page(c)) = conns.remove(&id) {
                         if let Some(p) = pages.get_mut(&c) {
                             p.app.net_event(Ev::Closed(id, why));
@@ -485,13 +561,21 @@ fn web_app_file(root: &Path, path: &str, req: &WebReq) -> Option<WebResp> {
 
 /// A guest on a page signing in with a console account: answer with the
 /// page's edit key for any role but viewer. True when `b` was that.
-fn sign_in(console: &Mutex<Console>, server: &Server, canvas: u128, id: u64, b: &[u8]) -> bool {
+/// A password is checked on its own thread; its answer comes back on `done`.
+fn sign_in(
+    console: &Arc<Mutex<Console>>,
+    server: &Server,
+    checking: &mut HashSet<u64>,
+    done: &Sender<Checked>,
+    canvas: u128,
+    id: u64,
+    b: &[u8],
+) -> bool {
     // Sign-ins are small; don't open every big change twice.
     if b.len() > 4096 {
         return false;
     }
-    let (edit, keys) = page_keys_for(canvas);
-    let Some((plain, _)) = keys.open(b) else {
+    let Some((plain, _)) = page_keys_for(canvas).1.open(b) else {
         return false;
     };
     let Ok(Msg::SignIn { user, password }) = Msg::decode(&plain) else {
@@ -499,13 +583,39 @@ fn sign_in(console: &Mutex<Console>, server: &Server, canvas: u128, id: u64, b: 
     };
     // A password, or an account token the app got before (an app that
     // signed in to the server's page list, or opened from the console).
-    let checked = {
-        let mut c = console.lock().unwrap_or_else(|e| e.into_inner());
-        match password.strip_prefix(crate::net::TOKEN_PASSWORD) {
-            Some(token) => c.account(&user, "", token).map(|(r, _)| r),
-            None => c.check(&user, &password),
-        }
-    };
+    if let Some(token) = password.strip_prefix(crate::net::TOKEN_PASSWORD) {
+        let r = console
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .token_account(&user, token);
+        signed_in(server, canvas, id, &user, r);
+    } else if checking.insert(id) {
+        let (console, done, from) = (console.clone(), done.clone(), server.from(id));
+        std::thread::spawn(move || {
+            let r = crate::hubconsole::check(&console, &from, &user, &password);
+            let _ = done.send(Checked::Page(id, canvas, user, r));
+        });
+    } else {
+        signed_in(
+            server,
+            canvas,
+            id,
+            &user,
+            Err("Still checking: wait a moment."),
+        );
+    }
+    true
+}
+
+/// Tell a guest on a page how signing in went.
+fn signed_in(
+    server: &Server,
+    canvas: u128,
+    id: u64,
+    user: &str,
+    checked: Result<Role, &'static str>,
+) {
+    let (edit, keys) = page_keys_for(canvas);
     let reply = match checked {
         Ok(role) if role.can_draw() => {
             println!("[{canvas:032x}] {user} signed in to draw");
@@ -524,7 +634,6 @@ fn sign_in(console: &Mutex<Console>, server: &Server, canvas: u128, id: u64, b: 
         },
     };
     server.send(id, keys.seal(&reply.encode(), false));
-    true
 }
 
 /// The index, re-read at most every few seconds (names in the log).
@@ -586,7 +695,73 @@ fn profile_path(dir: &Path, user: &str) -> PathBuf {
     ))
 }
 
-/// A directory request: list, make, rename or delete pages.
+/// A message on a directory connection: answered now, or, while the
+/// connection's password is being checked (on its own thread, the answer
+/// comes back on `done`), after that.
+#[allow(clippy::too_many_arguments)]
+fn dir_data(
+    dir: &Path,
+    keys: &Keys,
+    server: &Server,
+    console: &Arc<Mutex<Console>>,
+    (account, waiting): (&mut Option<(Role, String)>, &mut Option<Vec<Vec<u8>>>),
+    done: &Sender<Checked>,
+    id: u64,
+    b: Vec<u8>,
+) {
+    if let Some(w) = waiting {
+        if w.len() < WAITING_MAX {
+            w.push(b);
+        } else {
+            server.close(id);
+        }
+        return;
+    }
+    let Some((user, password)) = directory(dir, keys, server, console, account, id, &b) else {
+        return;
+    };
+    *waiting = Some(vec![]);
+    let (console, done, from) = (console.clone(), done.clone(), server.from(id));
+    std::thread::spawn(move || {
+        let r = crate::hubconsole::password_account(&console, &from, &user, &password);
+        let _ = done.send(Checked::Dir(id, user, r));
+    });
+}
+
+/// Tell an app how signing in to the directory went.
+fn account_reply(
+    server: &Server,
+    keys: &Keys,
+    account: &mut Option<(Role, String)>,
+    id: u64,
+    user: String,
+    r: Result<(Role, String), &'static str>,
+) {
+    let reply = match r {
+        Ok((role, token)) => {
+            *account = Some((role, user.clone()));
+            Msg::Account {
+                note: format!("Signed in as {user}"),
+                user,
+                role: role.key().into(),
+                token,
+            }
+        }
+        Err(e) => {
+            *account = None;
+            Msg::Account {
+                user,
+                role: String::new(),
+                token: String::new(),
+                note: e.into(),
+            }
+        }
+    };
+    server.send(id, keys.seal(&reply.encode(), false));
+}
+
+/// A directory request: list, make, rename or delete pages. A user
+/// name and password to check first come back (see `dir_data`).
 #[allow(clippy::too_many_arguments)]
 fn directory(
     dir: &Path,
@@ -596,52 +771,37 @@ fn directory(
     account: &mut Option<(Role, String)>,
     id: u64,
     b: &[u8],
-) {
+) -> Option<(String, String)> {
     let Some((plain, signed)) = keys.open(b) else {
         server.send(id, b"OG-PAPER:BAD-KEY".to_vec());
         server.close(id);
-        return;
+        return None;
     };
-    let Ok(m) = Msg::decode(&plain) else { return };
+    let Ok(m) = Msg::decode(&plain) else {
+        return None;
+    };
     if let Msg::AccountIn {
         user,
         password,
         token,
     } = m
     {
+        if token.is_empty() {
+            return Some((user, password));
+        }
         let r = console
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .account(&user, &password, &token);
-        let reply = match r {
-            Ok((role, token)) => {
-                *account = Some((role, user.clone()));
-                Msg::Account {
-                    note: format!("Signed in as {user}"),
-                    user,
-                    role: role.key().into(),
-                    token,
-                }
-            }
-            Err(e) => {
-                *account = None;
-                Msg::Account {
-                    user,
-                    role: String::new(),
-                    token: String::new(),
-                    note: e.into(),
-                }
-            }
-        };
-        server.send(id, keys.seal(&reply.encode(), false));
-        return;
+            .token_account(&user, &token);
+        account_reply(server, keys, account, id, user, r.map(|r| (r, token)));
+        return None;
     }
     // An account's saved tools and settings: kept for it, or handed back.
     match (&m, account.as_ref()) {
         (Msg::GetSettings, Some((_, user))) => {
             let text = std::fs::read_to_string(profile_path(dir, user)).unwrap_or_default();
             server.send(id, keys.seal(&Msg::Settings(text).encode(), false));
-            return;
+            return None;
         }
         (Msg::Settings(text), Some((_, user))) => {
             if text.len() <= crate::profile::MAX_BYTES {
@@ -651,9 +811,9 @@ fn directory(
                 }
                 let _ = std::fs::write(p, text);
             }
-            return;
+            return None;
         }
-        (Msg::GetSettings | Msg::Settings(_), None) => return,
+        (Msg::GetSettings | Msg::Settings(_), None) => return None,
         _ => {}
     }
     let _g = INDEX.lock().unwrap_or_else(|e| e.into_inner());
@@ -694,7 +854,7 @@ fn directory(
         // An app joining the server link as if it were a page (Share live ›
         // Join): the page list tells it this is a workspace.
         Msg::ListPages | Msg::Hello { .. } => None,
-        _ => return,
+        _ => return None,
     };
     let mut c = console.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(op) = op {
@@ -737,6 +897,7 @@ fn directory(
         })
         .collect();
     server.send(id, keys.seal(&Msg::Pages(list).encode(), false));
+    None
 }
 
 /// One automation API request (JSON) and its reply.
@@ -886,10 +1047,30 @@ mod tests {
     use super::*;
     use crate::net::native::Client;
 
+    #[test]
+    fn the_view_key_is_only_handed_out_when_the_server_says_so() {
+        for on in [
+            None,
+            Some(""),
+            Some("on"),
+            Some(" ON "),
+            Some("1"),
+            Some("true"),
+        ] {
+            assert!(public_view(on), "{on:?}");
+        }
+        // Anything else, a typo too, keeps it in.
+        for off in ["off", "OFF", "0", "false", "no", "of"] {
+            assert!(!public_view(Some(off)), "{off}");
+        }
+        assert_eq!(view_answer(true, "vKEY"), b"OG-PAPER:VIEW vKEY");
+        assert_eq!(view_answer(false, "vKEY"), b"OG-PAPER:VIEW-OFF");
+    }
+
     /// Send `m` on page `canvas` with `key` and return the server's answer.
     fn ask(
         server: &Server,
-        console: &Mutex<Console>,
+        console: &Arc<Mutex<Console>>,
         canvas: u128,
         key: &crate::seal::Keys,
         m: Msg,
@@ -899,12 +1080,20 @@ mod tests {
         // This question's connection (an earlier one's late frames, or its
         // closing, may still arrive: they aren't this test's business).
         let mut mine = None;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut checking = HashSet::new();
         while start.elapsed() < Duration::from_secs(10) {
             for ev in client.poll() {
                 if let Ev::Data(_, b) = ev {
                     let (plain, _) = key.open(&b).expect("sealed answer");
                     return Msg::decode(&plain).expect("answer");
                 }
+            }
+            for c in rx.try_iter() {
+                let Checked::Page(id, canvas, user, r) = c else {
+                    panic!("a page sign-in")
+                };
+                signed_in(server, canvas, id, &user, r);
             }
             for ev in server.poll() {
                 match ev {
@@ -913,7 +1102,12 @@ mod tests {
                         client.send(key.seal(&m.encode(), false));
                     }
                     Ev::Data(id, b) if Some(id) == mine => {
-                        assert!(sign_in(console, server, canvas, id, &b), "a sign-in");
+                        let t = Instant::now();
+                        assert!(
+                            sign_in(console, server, &mut checking, &tx, canvas, id, &b),
+                            "a sign-in"
+                        );
+                        assert!(t.elapsed() < Duration::from_millis(350), "waits elsewhere");
                     }
                     _ => {}
                 }
@@ -927,7 +1121,7 @@ mod tests {
     fn page_sign_in_gives_drawing_rights_but_not_to_viewers() {
         let dir = std::env::temp_dir().join(format!("ogp-signin-{}", crate::uid::new()));
         std::fs::create_dir_all(&dir).unwrap();
-        let console = Mutex::new(Console::load(&dir));
+        let console = Arc::new(Mutex::new(Console::load(&dir)));
         console
             .lock()
             .unwrap()
@@ -955,11 +1149,8 @@ mod tests {
         assert!(matches!(sign("admin", "nope"), Msg::SignedIn { edit: e, .. } if e.is_empty()));
         // An account token (from signing in to the page list) works too; a
         // made-up one doesn't.
-        let (_, token) = console
-            .lock()
-            .unwrap()
-            .account("admin", "password", "")
-            .unwrap();
+        let (_, token) =
+            crate::hubconsole::password_account(&console, "", "admin", "password").unwrap();
         let tok = |t: &str| format!("{}{t}", crate::net::TOKEN_PASSWORD);
         assert!(matches!(sign("admin", &tok(&token)), Msg::SignedIn { edit: e, .. } if e == edit));
         assert!(
@@ -973,13 +1164,14 @@ mod tests {
     /// (folder lists left out), once each request has its page list.
     fn dir_talk(
         server: &Server,
-        console: &Mutex<Console>,
+        console: &Arc<Mutex<Console>>,
         dir: &Path,
         key: &Keys,
         msgs: &[Msg],
     ) -> Vec<Msg> {
         let client = Client::connect(format!("ws://127.0.0.1:{}/", server.port));
-        let mut account = None;
+        let (mut account, mut waiting) = (None, None);
+        let (tx, rx) = std::sync::mpsc::channel();
         let mut out = Vec::new();
         let want = msgs
             .iter()
@@ -1003,6 +1195,16 @@ mod tests {
                     }
                 }
             }
+            for c in rx.try_iter() {
+                let Checked::Dir(id, user, r) = c else {
+                    panic!("a directory sign-in")
+                };
+                account_reply(server, key, &mut account, id, user, r);
+                for b in waiting.take().unwrap_or_default() {
+                    let state = (&mut account, &mut waiting);
+                    dir_data(dir, key, server, console, state, &tx, id, b);
+                }
+            }
             for ev in server.poll() {
                 match ev {
                     Ev::Open(_) => {
@@ -1010,7 +1212,10 @@ mod tests {
                             client.send(key.seal(&m.encode(), true));
                         }
                     }
-                    Ev::Data(id, b) => directory(dir, key, server, console, &mut account, id, &b),
+                    Ev::Data(id, b) => {
+                        let state = (&mut account, &mut waiting);
+                        dir_data(dir, key, server, console, state, &tx, id, b)
+                    }
                     _ => {}
                 }
             }
@@ -1023,7 +1228,7 @@ mod tests {
     fn accounts_keep_their_tools_and_settings() {
         let dir = std::env::temp_dir().join(format!("ogp-prof-{}", crate::uid::new()));
         std::fs::create_dir_all(&dir).unwrap();
-        let console = Mutex::new(Console::load(&dir));
+        let console = Arc::new(Mutex::new(Console::load(&dir)));
         console
             .lock()
             .unwrap()
@@ -1114,7 +1319,7 @@ mod tests {
     fn directory_accounts_decide_what_the_page_list_gives() {
         let dir = std::env::temp_dir().join(format!("ogp-dir-{}", crate::uid::new()));
         std::fs::create_dir_all(&dir).unwrap();
-        let console = Mutex::new(Console::load(&dir));
+        let console = Arc::new(Mutex::new(Console::load(&dir)));
         console
             .lock()
             .unwrap()
@@ -1244,6 +1449,7 @@ mod tests {
             method: "GET".into(),
             target: String::new(),
             base: String::new(),
+            from: String::new(),
             headers: headers
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))

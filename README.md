@@ -119,7 +119,9 @@ docker load < og-paper.tar.gz
 ```
 
 Open port 8991 on the NAS firewall for your LAN. For access from outside, a
-VPN or Tailscale is safer than opening the port to the internet.
+VPN or Tailscale is safer than opening the port to the internet. If the
+internet can reach the server, set `OGP_PUBLIC_VIEW=off`: otherwise anyone
+who finds it can read every page (see [`docs/SHARING.md`](docs/SHARING.md)).
 
 Open the server's address in a browser (`http://<server>:8991/`) for a page
 that shows people how to connect, with the link to copy.

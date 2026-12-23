@@ -1350,7 +1350,7 @@ pub fn display_name(n: &str) -> String {
 pub(crate) mod native {
     use std::collections::HashMap;
     use std::io::ErrorKind;
-    use std::net::{TcpListener, TcpStream};
+    use std::net::{IpAddr, TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
     use std::sync::{Arc, Mutex};
@@ -1376,7 +1376,51 @@ pub(crate) mod native {
         stop: Arc<AtomicBool>,
         /// The path each connection asked for (`/`, `/p/<canvas>`, …).
         paths: Arc<Mutex<HashMap<u64, String>>>,
+        /// Where each connection comes from (see `visitor`).
+        froms: Arc<Mutex<HashMap<u64, String>>>,
         web: Web,
+    }
+
+    /// Where a visitor comes from, for counting failed sign-ins: the
+    /// connection's address, or the one a proxy in front names. Only a proxy
+    /// on this machine or a private network is believed (someone reaching us
+    /// straight from the internet can write any header). Cloudflare sets
+    /// CF-Connecting-IP itself; other proxies add the address they saw at the
+    /// end of X-Forwarded-For. An IPv6 visitor is their /64: one person has
+    /// all of it.
+    fn visitor(peer: Option<IpAddr>, header: impl Fn(&str) -> Option<String>) -> String {
+        let near = |ip: IpAddr| match ip.to_canonical() {
+            IpAddr::V4(a) => {
+                let o = a.octets();
+                a.is_loopback()
+                    || a.is_private()
+                    || a.is_link_local()
+                    || (o[0] == 100 && (64..128).contains(&o[1]))
+            }
+            IpAddr::V6(a) => a.is_loopback() || matches!(a.segments()[0] & 0xfe00, 0xfc00),
+        };
+        let named = || {
+            header("cf-connecting-ip")
+                .or_else(|| {
+                    header("x-forwarded-for")?
+                        .rsplit(',')
+                        .next()
+                        .map(String::from)
+                })
+                .and_then(|v| v.trim().parse::<IpAddr>().ok())
+        };
+        let ip = match peer {
+            Some(p) if near(p) => named().or(peer),
+            p => p,
+        };
+        match ip.map(|ip| ip.to_canonical()) {
+            Some(IpAddr::V6(a)) => {
+                let s = a.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+            Some(ip) => ip.to_string(),
+            None => String::new(),
+        }
     }
 
     /// Sends to a server's connections (shared by the pages it hosts).
@@ -1408,7 +1452,9 @@ pub(crate) mod native {
             let outs: Outs = Arc::default();
             let stop = Arc::new(AtomicBool::new(false));
             let paths: Arc<Mutex<HashMap<u64, String>>> = Arc::default();
+            let froms: Arc<Mutex<HashMap<u64, String>>> = Arc::default();
             let web: Web = Arc::default();
+            let fr = froms.clone();
             let (o, s, ps, wb) = (outs.clone(), stop.clone(), paths.clone(), web.clone());
             std::thread::spawn(move || {
                 let next = AtomicU64::new(1);
@@ -1419,10 +1465,11 @@ pub(crate) mod native {
                             let (otx, orx) = channel();
                             o.lock().expect("outs").insert(id, otx);
                             let (tx, o, s, ps) = (tx.clone(), o.clone(), s.clone(), ps.clone());
-                            let wb = wb.clone();
+                            let (wb, fr) = (wb.clone(), fr.clone());
                             std::thread::spawn(move || {
                                 let why = match accept(stream, &wb) {
-                                    Ok((ws, path)) => {
+                                    Ok((ws, path, from)) => {
+                                        fr.lock().expect("froms").insert(id, from);
                                         ps.lock().expect("paths").insert(id, path);
                                         let _ = tx.send(Ev::Open(id));
                                         pump(ws, id, &tx, &orx, &s)
@@ -1432,6 +1479,7 @@ pub(crate) mod native {
                                 o.lock().expect("outs").remove(&id);
                                 let _ = tx.send(Ev::Closed(id, why));
                                 ps.lock().expect("paths").remove(&id);
+                                fr.lock().expect("froms").remove(&id);
                             });
                         }
                         Err(e) if e.kind() == ErrorKind::WouldBlock => {
@@ -1447,6 +1495,7 @@ pub(crate) mod native {
                 outs,
                 stop,
                 paths,
+                froms,
                 web,
             })
         }
@@ -1460,6 +1509,12 @@ pub(crate) mod native {
         /// The path connection `id` asked for.
         pub fn path(&self, id: u64) -> Option<String> {
             self.paths.lock().expect("paths").get(&id).cloned()
+        }
+
+        /// Where connection `id` comes from (see `visitor`).
+        pub fn from(&self, id: u64) -> String {
+            let froms = self.froms.lock().expect("froms");
+            froms.get(&id).cloned().unwrap_or_default()
         }
 
         pub fn handle(&self) -> Handle {
@@ -1508,6 +1563,8 @@ pub(crate) mod native {
         /// The address the visitor used, as a WebSocket base: `ws://host:port`,
         /// or `wss://` behind a TLS proxy (X-Forwarded-Proto: https).
         pub base: String,
+        /// Where the visitor comes from (see `visitor`).
+        pub from: String,
         /// Header names in lower case.
         pub headers: Vec<(String, String)>,
         pub body: Vec<u8>,
@@ -1614,10 +1671,12 @@ pub(crate) mod native {
             .unwrap_or_default();
         let tls = header("x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https"));
         let base = format!("{}://{host}", if tls { "wss" } else { "ws" });
+        let from = visitor(stream.peer_addr().ok().map(|a| a.ip()), header);
         let req = WebReq {
             method: method.clone(),
             target,
             base,
+            from,
             headers,
             body,
         };
@@ -1661,8 +1720,12 @@ pub(crate) mod native {
         true
     }
 
-    /// The WebSocket handshake; the connection and the path it asked for.
-    fn accept(mut stream: TcpStream, web: &Web) -> Result<(WebSocket<TcpStream>, String), String> {
+    /// The WebSocket handshake; the connection, the path it asked for and
+    /// where it comes from.
+    fn accept(
+        mut stream: TcpStream,
+        web: &Web,
+    ) -> Result<(WebSocket<TcpStream>, String, String), String> {
         stream.set_nonblocking(false).map_err(|e| e.to_string())?;
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -1670,17 +1733,22 @@ pub(crate) mod native {
         if web_request(&mut stream, web) {
             return Err("web page".into());
         }
+        let peer = stream.peer_addr().ok().map(|a| a.ip());
         let mut path = String::from("/");
+        let mut from = String::new();
         let cb = |req: &tungstenite::handshake::server::Request,
                   resp: tungstenite::handshake::server::Response| {
             path = req.uri().path().to_string();
+            from = visitor(peer, |k| {
+                Some(req.headers().get(k)?.to_str().ok()?.to_string())
+            });
             Ok(resp)
         };
         let ws = tungstenite::accept_hdr(stream, cb).map_err(|e| e.to_string())?;
         ws.get_ref()
             .set_read_timeout(Some(Duration::from_millis(15)))
             .map_err(|e| e.to_string())?;
-        Ok((ws, path))
+        Ok((ws, path, from))
     }
 
     /// Move frames both ways until the connection ends; the reason.
@@ -1739,8 +1807,8 @@ pub(crate) mod native {
     fn request(url: &str) -> tungstenite::handshake::client::Request {
         use tungstenite::client::IntoClientRequest;
         let mut r = url.into_client_request().unwrap_or_default();
-        if let Some(v) = crate::account::bearer_for(url)
-            .and_then(|t| format!("Bearer {t}").parse().ok())
+        if let Some(v) =
+            crate::account::bearer_for(url).and_then(|t| format!("Bearer {t}").parse().ok())
         {
             r.headers_mut().insert("Authorization", v);
         }
@@ -1792,6 +1860,39 @@ pub(crate) mod native {
     impl Drop for Client {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::visitor;
+
+        #[test]
+        fn a_visitor_is_the_address_a_nearby_proxy_names() {
+            let from = |peer: &str, headers: &[(&str, &str)]| {
+                visitor(peer.parse().ok(), |k| {
+                    let h = headers.iter().find(|(n, _)| *n == k)?;
+                    Some(h.1.to_string())
+                })
+            };
+            let cf = ("cf-connecting-ip", "203.0.113.7");
+            assert_eq!(from("127.0.0.1", &[cf]), "203.0.113.7");
+            // The last address is the one the proxy saw; earlier ones are
+            // whatever the visitor wrote.
+            let xff = ("x-forwarded-for", "1.2.3.4, 198.51.100.9");
+            assert_eq!(from("10.89.5.1", &[xff]), "198.51.100.9");
+            // Straight from the internet: headers don't count.
+            assert_eq!(from("198.51.100.1", &[cf, xff]), "198.51.100.1");
+            assert_eq!(from("192.168.0.9", &[]), "192.168.0.9");
+            assert_eq!(
+                from("192.168.0.9", &[("x-forwarded-for", "junk")]),
+                "192.168.0.9"
+            );
+            // One IPv6 network is one visitor.
+            assert_eq!(
+                from("2001:db8:1:2::1", &[]),
+                from("2001:db8:1:2:ffff::9", &[])
+            );
         }
     }
 }

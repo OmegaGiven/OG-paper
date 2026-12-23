@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -126,14 +127,19 @@ pub struct Console {
     users: Vec<User>,
     sessions: HashMap<String, Session>,
     folders: Folders,
-    /// Failed sign-ins per user name: count, since.
-    fails: HashMap<String, (u32, Instant)>,
+    /// Failed sign-ins per address and user name: count, since.
+    fails: HashMap<(String, String), (u32, Instant)>,
     pub ops: Vec<HubOp>,
     /// The server hands out the web app at /app/: its links use that (a
     /// public web app may not reach a private server).
     pub web_app: bool,
 }
 
+/// Five wrong passwords for a name from one address: wait this long.
+const FAIL_WAIT: Duration = Duration::from_secs(60);
+/// Most failed sign-ins remembered (then the oldest go).
+const FAILS_MAX: usize = 4096;
+const WRONG: &str = "That user name and password don't match.";
 const ITERATIONS: u32 = 120_000;
 const SESSION: Duration = Duration::from_secs(7 * 24 * 3600);
 const COOKIE: &str = "ogp_session";
@@ -229,6 +235,74 @@ fn redirect(to: &str) -> WebResp {
         ctype: "text/plain; charset=utf-8",
         headers: vec![("Location".into(), to.to_string())],
         body: vec![],
+    }
+}
+
+/// A password being checked (see `Console::begin_check`).
+struct Check {
+    who: (String, String),
+    name: String,
+    /// The user's salt and hash, if there is such a user.
+    stored: Option<(String, String)>,
+}
+
+impl Check {
+    /// Whether `pw` is the password; a wrong one takes a while to say so,
+    /// as long whether or not there is such a user.
+    fn run(&self, pw: &str) -> bool {
+        let start = Instant::now();
+        let right = self
+            .stored
+            .as_ref()
+            .is_some_and(|(salt, hash)| same(&hash_password(pw, salt), hash));
+        if !right {
+            std::thread::sleep(Duration::from_millis(400).saturating_sub(start.elapsed()));
+        }
+        right
+    }
+}
+
+fn locked(console: &Mutex<Console>) -> MutexGuard<'_, Console> {
+    console.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Check a user name and password tried from address `from`: the role.
+/// Slow; the console is free meanwhile. Not for the main loop.
+pub fn check(
+    console: &Mutex<Console>,
+    from: &str,
+    name: &str,
+    pw: &str,
+) -> Result<Role, &'static str> {
+    let check = locked(console).begin_check(from, name)?;
+    let right = check.run(pw);
+    locked(console).end_check(&check, right)
+}
+
+/// An app signing in to the server's page list by password: the role, and
+/// a new token to remember. Slow, like `check`.
+pub fn password_account(
+    console: &Mutex<Console>,
+    from: &str,
+    name: &str,
+    pw: &str,
+) -> Result<(Role, String), &'static str> {
+    let role = check(console, from, name, pw)?;
+    Ok((role, locked(console).new_token(name)))
+}
+
+/// Answer `POST /login`. Slow, like `check`.
+pub fn login(console: &Mutex<Console>, req: &WebReq, server_name: &str) -> WebResp {
+    let f = form(&req.body);
+    let next = safe_next(f.get("next").cloned());
+    let name = f
+        .get("user")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let pw = f.get("password").cloned().unwrap_or_default();
+    match check(console, &req.from, &name, &pw) {
+        Ok(_) => locked(console).start_session(name, &next, req.base.starts_with("wss://")),
+        Err(e) => html(locked(console).login_page(server_name, Some(e), &next)),
     }
 }
 
@@ -356,7 +430,6 @@ impl Console {
     /// an account token, as an app signing in with a password gets), so
     /// "Open in the web app" opens with that account's rights.
     pub fn app_account(&mut self, req: &WebReq) -> Option<(String, String)> {
-        use sha2::Digest;
         let (user, _) = self.session(req)?;
         let cookie = req
             .header("cookie")?
@@ -366,14 +439,7 @@ impl Console {
         if let Some(t) = self.sessions.get(&cookie).and_then(|s| s.app_token.clone()) {
             return Some((user.name, t));
         }
-        let token = hex(&crate::seal::random_secret());
-        let d = hex(&sha2::Sha256::digest(token.as_bytes()));
-        if let Some(u) = self.users.iter_mut().find(|u| u.name == user.name) {
-            u.tokens.push(d);
-            let extra = u.tokens.len().saturating_sub(20);
-            u.tokens.drain(..extra);
-        }
-        self.save_users();
+        let token = self.new_token(&user.name);
         if let Some(s) = self.sessions.get_mut(&cookie) {
             s.app_token = Some(token.clone());
         }
@@ -387,10 +453,10 @@ impl Console {
         nav(s.as_ref().map(|(u, c)| (u, c.as_str())), "/")
     }
 
-    /// Answer a request under `/console` (or `/login`, `/logout`).
+    /// Answer a request under `/console` (or `/login`, `/logout`). Signing
+    /// in (`POST /login`) is `login`: it takes a while.
     pub fn handle(&mut self, req: &WebReq, server_name: &str) -> WebResp {
         let path = req.target.split('?').next().unwrap_or("/");
-        let secure = req.base.starts_with("wss://");
         match (req.method.as_str(), path) {
             ("GET", "/login") => {
                 if self.session(req).is_some() {
@@ -398,7 +464,6 @@ impl Console {
                 }
                 html(self.login_page(server_name, None, &safe_next(query(&req.target, "next"))))
             }
-            ("POST", "/login") => self.login(req, server_name, secure),
             ("POST", "/logout") => {
                 if let Some((_, csrf)) = self.session(req) {
                     let f = form(&req.body);
@@ -436,11 +501,18 @@ impl Console {
                             body: b"Expired form: reload the page and try again.\n".to_vec(),
                         };
                     }
+                    if user.must_change && p != "/console/password" {
+                        return redirect("/console/password");
+                    }
                     let (back, msg) = self.act(&user, p, &f);
                     return redirect(&format!("{back}?m={}", url_encode(&msg)));
                 }
                 let msg = query(&req.target, "m");
                 match p {
+                    // A temporary password is only good for changing it.
+                    p if user.must_change && p != "/console/password" => {
+                        redirect("/console/password")
+                    }
                     "/console/users" if user.role == Role::Admin => {
                         html(self.users_page(server_name, &user, &csrf, msg))
                     }
@@ -462,80 +534,77 @@ impl Console {
         self.users.push(new_user(name, role, pw, false));
     }
 
-    /// An app signing in to the server's page list: by password (then a
-    /// new token to remember) or by a token from before. The role and the
-    /// token to keep.
-    pub fn account(
-        &mut self,
-        name: &str,
-        password: &str,
-        token: &str,
-    ) -> Result<(Role, String), &'static str> {
+    /// An app signing in with a token from before: its role.
+    pub fn token_account(&self, name: &str, token: &str) -> Result<Role, &'static str> {
         use sha2::Digest;
-        let digest = |t: &str| hex(&sha2::Sha256::digest(t.as_bytes()));
-        if !token.is_empty() {
-            let d = digest(token);
-            return match self.users.iter().find(|u| u.name == name) {
-                Some(u) if u.tokens.iter().any(|t| same(t, &d)) => Ok((u.role, token.to_string())),
-                _ => Err("Signed out: sign in again"),
-            };
+        let d = hex(&sha2::Sha256::digest(token.as_bytes()));
+        match self.users.iter().find(|u| u.name == name) {
+            Some(u) if u.tokens.iter().any(|t| same(t, &d)) => Ok(u.role),
+            _ => Err("Signed out: sign in again"),
         }
-        let role = self.check(name, password)?;
+    }
+
+    /// Remember an app signed in as `name`: the token it keeps.
+    fn new_token(&mut self, name: &str) -> String {
+        use sha2::Digest;
         let token = hex(&crate::seal::random_secret());
         if let Some(u) = self.users.iter_mut().find(|u| u.name == name) {
-            u.tokens.push(digest(&token));
+            u.tokens.push(hex(&sha2::Sha256::digest(token.as_bytes())));
             // Remember the last few devices.
             let extra = u.tokens.len().saturating_sub(20);
             u.tokens.drain(..extra);
         }
         self.save_users();
-        Ok((role, token))
+        token
     }
 
-    /// Check a user name and password (slowing down guessing): the role.
-    pub fn check(&mut self, name: &str, pw: &str) -> Result<Role, &'static str> {
-        if let Some((n, since)) = self.fails.get(name) {
-            if *n >= 5 && since.elapsed() < Duration::from_secs(60) {
-                return Err("Too many tries: wait a minute and try again.");
-            }
-        }
-        let user = self
-            .users
-            .iter()
-            .find(|u| u.name == name)
-            .filter(|u| same(&hash_password(pw, &u.salt), &u.hash));
-        match user {
-            Some(u) => {
-                let role = u.role;
-                self.fails.remove(name);
-                Ok(role)
-            }
-            None => {
-                let e = self
-                    .fails
-                    .entry(name.to_string())
-                    .or_insert((0, Instant::now()));
-                if e.1.elapsed() > Duration::from_secs(60) {
-                    *e = (0, Instant::now());
+    /// Start checking a password for `name`, tried from address `from`
+    /// (slowing down guessing). Passwords are slow to check on purpose:
+    /// `Check::run` does that part, without the console.
+    fn begin_check(&mut self, from: &str, name: &str) -> Result<Check, &'static str> {
+        // By address and name, so a stranger's wrong tries don't keep the
+        // real person out.
+        let who = (from.to_string(), name.chars().take(80).collect::<String>());
+        if !self.fails.contains_key(&who) && self.fails.len() >= FAILS_MAX {
+            self.fails.retain(|_, (_, t)| t.elapsed() <= FAIL_WAIT);
+            if self.fails.len() >= FAILS_MAX {
+                let oldest = self.fails.iter().min_by_key(|(_, (_, t))| *t);
+                if let Some(k) = oldest.map(|(k, _)| k.clone()) {
+                    self.fails.remove(&k);
                 }
-                e.0 += 1;
-                std::thread::sleep(Duration::from_millis(400));
-                Err("That user name and password don't match.")
             }
         }
+        let e = self.fails.entry(who.clone()).or_insert((0, Instant::now()));
+        if e.1.elapsed() > FAIL_WAIT {
+            *e = (0, Instant::now());
+        }
+        if e.0 >= 5 {
+            return Err("Too many tries: wait a minute and try again.");
+        }
+        // Counted before it is known to be wrong (`end_check` forgets it if
+        // right): many tries at once are still many tries.
+        e.0 += 1;
+        let user = self.users.iter().find(|u| u.name == name);
+        Ok(Check {
+            who,
+            name: name.to_string(),
+            stored: user.map(|u| (u.salt.clone(), u.hash.clone())),
+        })
     }
 
-    fn login(&mut self, req: &WebReq, server_name: &str, secure: bool) -> WebResp {
-        let f = form(&req.body);
-        let next = safe_next(f.get("next").cloned());
-        let name = f
-            .get("user")
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default();
-        let pw = f.get("password").cloned().unwrap_or_default();
-        if let Err(e) = self.check(&name, &pw) {
-            return html(self.login_page(server_name, Some(e), &next));
-        }
+    /// Finish a check: the role, if the password was right and is still the
+    /// user's.
+    fn end_check(&mut self, check: &Check, right: bool) -> Result<Role, &'static str> {
+        let user = self.users.iter().find(|u| {
+            right && u.name == check.name && check.stored.as_ref().is_some_and(|s| s.1 == u.hash)
+        });
+        let role = user.map(|u| u.role).ok_or(WRONG)?;
+        self.fails.remove(&check.who);
+        Ok(role)
+    }
+
+    /// A new browser session for `name`: signed in, on to `next`.
+    fn start_session(&mut self, name: String, next: &str, secure: bool) -> WebResp {
         let token = hex(&crate::seal::random_secret());
         let csrf = hex(&crate::seal::random_secret()[..16]);
         self.sessions.insert(
@@ -547,7 +616,7 @@ impl Console {
                 app_token: None,
             },
         );
-        let mut r = redirect(&next);
+        let mut r = redirect(next);
         r.headers.push((
             "Set-Cookie".into(),
             format!(
@@ -948,7 +1017,7 @@ impl Console {
     ) -> String {
         let nav = nav(user, active);
         let warn = match user {
-            Some((u, _)) if u.must_change => r#"<p class="flash warn">You're using a temporary password. <a href="/console/password">Change it now</a>.</p>"#.to_string(),
+            Some((u, _)) if u.must_change => r#"<p class="flash warn">You're using a temporary password: change it to go on.</p>"#.to_string(),
             _ => String::new(),
         };
         let flash = msg
@@ -1368,21 +1437,19 @@ mod tests {
             method: method.into(),
             target: target.into(),
             base: "ws://test:8991".into(),
+            from: "198.51.100.1".into(),
             headers,
             body: body.as_bytes().to_vec(),
         }
     }
 
     fn sign_in(c: &mut Console, user: &str, pw: &str) -> (String, String) {
-        let r = c.handle(
-            &req(
-                "POST",
-                "/login",
-                None,
-                &format!("user={user}&password={pw}"),
-            ),
-            "T",
-        );
+        let check = c.begin_check("198.51.100.1", user).unwrap();
+        c.end_check(&check, check.run(pw)).unwrap();
+        // As if they had changed their temporary password.
+        let u = c.users.iter_mut().find(|u| u.name == user).unwrap();
+        u.must_change = false;
+        let r = c.start_session(user.into(), "/console", false);
         assert_eq!(r.status, 303, "sign in as {user}");
         let cookie = r
             .headers
@@ -1399,30 +1466,120 @@ mod tests {
         (cookie, csrf)
     }
 
+    fn temp_console(users: &[&str]) -> (PathBuf, Mutex<Console>) {
+        let dir = std::env::temp_dir().join(format!("ogp-console-{}", crate::uid::new()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut c = Console::load(&dir);
+        for u in users {
+            c.add_user(u, Role::User, "rightpass1");
+        }
+        (dir, Mutex::new(c))
+    }
+
+    #[test]
+    fn a_strangers_wrong_passwords_dont_lock_the_real_person_out() {
+        let (dir, c) = temp_console(&["sam"]);
+        std::thread::scope(|s| {
+            for _ in 0..5 {
+                s.spawn(|| assert_eq!(check(&c, "203.0.113.7", "sam", "nope"), Err(WRONG)));
+            }
+        });
+        // The stranger has to wait, even with the right password now.
+        let e = check(&c, "203.0.113.7", "sam", "rightpass1").unwrap_err();
+        assert!(e.starts_with("Too many"));
+        assert_eq!(
+            check(&c, "192.168.0.9", "sam", "rightpass1"),
+            Ok(Role::User)
+        );
+        // Signing in forgets that person's own slips.
+        assert!(!locked(&c)
+            .fails
+            .contains_key(&("192.168.0.9".into(), "sam".into())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checking_a_password_leaves_the_console_free() {
+        let (dir, c) = temp_console(&["sam"]);
+        let check = locked(&c).begin_check("203.0.113.7", "sam").unwrap();
+        // Between begin and end nothing holds the lock; the password being
+        // changed meanwhile makes the old one wrong.
+        assert!(check.run("rightpass1"));
+        {
+            let mut c = c.try_lock().expect("free");
+            let i = c.users.iter().position(|u| u.name == "sam").unwrap();
+            c.users[i] = new_user("sam", Role::User, "otherpass1", false);
+        }
+        assert_eq!(locked(&c).end_check(&check, true), Err(WRONG));
+        // The whole of a wrong sign-in: the lock is free while it waits.
+        std::thread::scope(|s| {
+            let r = s.spawn(|| {
+                let r = req("POST", "/login", None, "user=sam&password=nope");
+                login(&c, &r, "T")
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!r.is_finished() && c.try_lock().is_ok());
+            let r = r.join().unwrap();
+            assert_eq!(r.status, 200);
+            assert!(String::from_utf8(r.body).unwrap().contains("match"));
+        });
+        let r = req("POST", "/login", None, "user=sam&password=otherpass1");
+        assert_eq!(login(&c, &r, "T").status, 303);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_sign_ins_are_not_remembered_without_end() {
+        let (dir, c) = temp_console(&[]);
+        let mut c = c.into_inner().unwrap();
+        for i in 0..FAILS_MAX + 50 {
+            let _ = c.begin_check("203.0.113.7", &format!("n{i}"));
+        }
+        assert_eq!(c.fails.len(), FAILS_MAX);
+        let _ = c.begin_check("203.0.113.7", &"x".repeat(100_000));
+        assert!(c.fails.keys().all(|(_, n)| n.len() <= 80));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_temporary_password_is_only_good_for_changing_it() {
+        let (dir, c) = temp_console(&[]);
+        let mut c = c.into_inner().unwrap();
+        let (cookie, csrf) = sign_in(&mut c, "admin", "password");
+        c.users[0].must_change = true;
+        let to = |r: &WebResp| {
+            let h = r.headers.iter().find(|(k, _)| k == "Location");
+            h.map(|(_, v)| v.clone()).unwrap_or_default()
+        };
+        for p in ["/console", "/console/users"] {
+            let r = c.handle(&req("GET", p, Some(&cookie), ""), "T");
+            assert_eq!((r.status, to(&r).as_str()), (303, "/console/password"));
+        }
+        let body = format!("csrf={csrf}&action=new_folder&name=X&parent=");
+        c.handle(&req("POST", "/console", Some(&cookie), &body), "T");
+        assert!(c.folders.folders.is_empty());
+        let r = c.handle(&req("GET", "/console/password", Some(&cookie), ""), "T");
+        assert!(String::from_utf8(r.body)
+            .unwrap()
+            .contains("temporary password"));
+        let body = format!("csrf={csrf}&old=password&new=correct-horse&again=correct-horse");
+        c.handle(&req("POST", "/console/password", Some(&cookie), &body), "T");
+        let r = c.handle(&req("GET", "/console", Some(&cookie), ""), "T");
+        assert_eq!(r.status, 200);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn roles_decide_what_the_console_allows() {
         let dir = std::env::temp_dir().join(format!("ogp-console-{}", crate::uid::new()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut c = Console::load(&dir);
-        // The default admin, then a wrong password.
-        assert_eq!(
-            c.handle(
-                &req("POST", "/login", None, "user=admin&password=nope"),
-                "T"
-            )
-            .status,
-            200
-        );
         let (admin, acsrf) = sign_in(&mut c, "admin", "password");
         assert_eq!(
             c.handle(&req("GET", "/console", None, ""), "T").status,
             303,
             "not signed in"
         );
-        let page = c.handle(&req("GET", "/console", Some(&admin), ""), "T");
-        assert!(String::from_utf8(page.body)
-            .unwrap()
-            .contains("temporary password"));
         // A form without the session's token is refused.
         assert_eq!(
             c.handle(

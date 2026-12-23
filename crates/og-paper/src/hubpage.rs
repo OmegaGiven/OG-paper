@@ -8,6 +8,9 @@
 //! server's pages. It shows the view-only server link; the full link (make,
 //! rename and delete pages) only when the page is opened with it
 //! (`/?k=<server key>`), so reaching the server never grants editing.
+//! `OGP_PUBLIC_VIEW=off` (for a server the internet can reach) shows the
+//! view link and the page names only to someone signed in to the console or
+//! opening the page with one of the server's keys.
 //! `OGP_WEB=off` turns the page off; `OGP_SERVER_NAME` names the server.
 
 /// What the page needs to know about the server.
@@ -25,6 +28,9 @@ pub struct Info {
     /// Signed in to the console in this browser: the account (name, token)
     /// "Open in the web app" signs the app in with.
     pub account: Option<(String, String)>,
+    /// Anyone may see the view link and the page names (see
+    /// `hub::public_view`).
+    pub public_view: bool,
 }
 
 /// Where the web app lives (it adds a server from `#server=<link>`).
@@ -141,7 +147,12 @@ pub(crate) fn url_encode(s: &str) -> String {
 }
 
 fn html(target: &str, base: &str, info: &Info, nav: &str) -> String {
-    let admin = query_key(target).is_some_and(|k| k == info.edit_key);
+    let key = query_key(target);
+    let admin = key.is_some_and(|k| k == info.edit_key);
+    let shown = info.public_view
+        || admin
+        || info.account.is_some()
+        || key.is_some_and(|k| k == info.view_key);
     let base = base.trim_end_matches('/');
     let mut links = String::new();
     let mut bases: Vec<String> = Vec::new();
@@ -150,6 +161,10 @@ fn html(target: &str, base: &str, info: &Info, nav: &str) -> String {
     }
     if !base.ends_with("://") && !bases.iter().any(|b| b == base) {
         bases.push(base.to_string());
+    }
+    if !shown {
+        links = r#"<p class="note"><a href="/login?next=%2F">Sign in</a> to see this server's link and pages.</p>"#.into();
+        bases.clear();
     }
     for b in &bases {
         let via = if b.starts_with("wss://") {
@@ -186,6 +201,19 @@ fn html(target: &str, base: &str, info: &Info, nav: &str) -> String {
     if pages.is_empty() {
         pages = "<li><span>No pages yet</span></li>".into();
     }
+    let pages = if shown {
+        format!(
+            r#"<section class="card"><h2>Pages on this server</h2><ul class="pages">{pages}</ul></section>
+"#
+        )
+    } else {
+        String::new()
+    };
+    let get_link = if shown {
+        "Copy a link above."
+    } else {
+        "Get the server's link."
+    };
     let mut clients = String::new();
     for (name, how, links) in CLIENTS {
         let buttons: String = links
@@ -247,11 +275,10 @@ a {{ color:var(--ink); }} footer {{ color:var(--muted); font-size:.85rem; margin
 <section class="card"><h2>Get OG Paper</h2><div class="clients">{clients}</div></section>
 <section class="card"><h2>How to join</h2><ol>
 <li>Get OG Paper for your device (above). The web app needs nothing installed.</li>
-<li>Copy a link above. In OG Paper open <b>Settings ⚙ › Pages</b>, paste it under <b>Servers</b> and press <b>Add</b>.</li>
+<li>{get_link} In OG Paper open <b>Settings ⚙ › Pages</b>, paste it under <b>Servers</b> and press <b>Add</b>.</li>
 <li>Open a page. You keep a copy on your device: draw offline, and it syncs when you're back.</li>
 </ol></section>
-<section class="card"><h2>Pages on this server</h2><ul class="pages">{pages}</ul></section>
-<footer>OG Paper · free and open source · <a href="https://github.com/OmegaGiven/OG-paper" target="_blank" rel="noopener">github.com/OmegaGiven/OG-paper</a></footer>
+{pages}<footer>OG Paper · free and open source · <a href="https://github.com/OmegaGiven/OG-paper" target="_blank" rel="noopener">github.com/OmegaGiven/OG-paper</a></footer>
 </main>
 <script>
 document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {{
@@ -282,6 +309,7 @@ mod tests {
             pages: vec![("First page".into(), 0)],
             web_app: false,
             account: None,
+            public_view: true,
         }
     }
 
@@ -299,6 +327,32 @@ mod tests {
         );
         // The link people copy stays the plain view link.
         assert!(html.contains(r#"data-copy="wss://paper.example.ts.net:8992/?k=vVIEW""#));
+    }
+
+    #[test]
+    fn with_public_view_off_strangers_see_no_link_and_no_page_names() {
+        let mut i = info();
+        i.public_view = false;
+        let get = |target: &str, i: &Info| {
+            String::from_utf8(page(target, "ws://10.0.0.5:8991", i, "").2).unwrap()
+        };
+        for target in ["/", "/index.html", "/?k=", "/?k=eWRONG", "/?x=vVIEW"] {
+            let html = get(target, &i);
+            for secret in ["vVIEW", "eSECRET", "First page"] {
+                assert!(!html.contains(secret), "{target} shows {secret}");
+            }
+            assert!(html.contains("/login?next=%2F"));
+        }
+        // A key someone already has shows what it opens, no more.
+        let html = get("/?k=vVIEW", &i);
+        assert!(html.contains("First page") && html.contains("/?k=vVIEW"));
+        assert!(!html.contains("eSECRET"));
+        assert!(get("/?k=eSECRET", &i).contains("/?k=eSECRET"));
+        // Signed in to the console: the view link and the names.
+        i.account = Some(("sam".into(), "t0ken".into()));
+        let html = get("/", &i);
+        assert!(html.contains("First page") && html.contains("/?k=vVIEW"));
+        assert!(!html.contains("eSECRET"));
     }
 
     #[test]

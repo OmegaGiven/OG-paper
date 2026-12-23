@@ -15,5 +15,7 @@ services:
       - ./og-paper-data:/data
     # environment:
     #   OGP_SERVER_KEY: e...   # choose the server key yourself (else made on first start)
+    #   OGP_PUBLIC_VIEW: "off"  # the internet can reach this server: show the view link and
+    #                           # page names only after a sign-in or with a key
     # Uncomment and set the address people use, so the printed links are right:
     # command: ["og-paper", "--serve-dir", "/data/pages", "--port", "8991", "--public", "ws://192.168.1.20:8991"]

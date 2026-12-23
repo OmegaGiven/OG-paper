@@ -102,7 +102,28 @@ server link for that address, copy buttons, an "Open in the web app"
 button (for `wss://` links), how to join, and the server's pages. The full
 link shows only when the page is opened with it (`/?k=<server key>`).
 `OGP_SERVER_NAME` names the server on that page; `OGP_WEB=off` turns it
-off. The web app adds a server from `…/app/#server=<link>`.
+off.
+
+**A server the internet can reach** should run with `OGP_PUBLIC_VIEW=off`.
+By default anyone who can open the server's address gets its view link and
+page names, on that page and for apps given only the address, and with the
+view link every page can be read (fine on a home network). With it off, both
+need a console sign-in or one of the server's keys, and apps need the whole
+link (sign in at `/console`, then copy it from the home page). The view key
+follows from the server key, so a link that was already public is only closed
+by a new server key (move `server.key` away and restart, or change
+`OGP_SERVER_KEY`). Each page also has keys of its own, in the server's
+`OG Paper/prefs.txt` (`host.<canvas>`): anyone who listed the pages has those
+view keys, and a new server key does not change them.
+
+Signing in: five wrong passwords for a name from one address make that
+address wait a minute; others are not held up. Behind a proxy on the same
+machine or a private network, the address is the one the proxy names
+(`CF-Connecting-IP`, else the last of `X-Forwarded-For`). A temporary
+password (a new or reset account) only leads to the change-password page in
+the console.
+
+The web app adds a server from `…/app/#server=<link>`.
 
 ### Relay
 

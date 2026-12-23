@@ -29,6 +29,14 @@ base and its status table is still the record for H1-H5, M1-M4, L1, L3.
 
 Earlier items (LAUNCH-AUDIT) already fixed: H1, H2, H4 (trash), H5, M1-M4, L1, L3.
 
+## Page server, 2026-12-23 (og-vault audit, task #2390)
+
+| # | Sev | Finding | Status |
+| --- | --- | --- | --- |
+| A1 | **High** on a server the internet can reach | The home page and `VIEW?` give anyone the view key, which reads every page | **Switch built**: `OGP_PUBLIC_VIEW=off` ([SHARING.md](SHARING.md)); the default is unchanged. A key that was public also has to be replaced |
+| A2 | Low | Five wrong passwords locked a name for everybody; checking held the console lock (and, for apps, the main loop) for about half a second a try; the list of failures never shrank | **Fixed**: counted by address and name, checked on its own thread with nothing held, at most 4096 remembered |
+| A2b | Low | A temporary password kept working in the console | **Fixed** in the console (it only leads to changing it). Apps still accept it |
+
 ## Open: needs the owner, or not code
 
 | Item | Sev | Why it isn't code |

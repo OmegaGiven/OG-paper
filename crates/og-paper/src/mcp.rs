@@ -610,6 +610,7 @@ mod tests {
             method: method.into(),
             target: target.into(),
             base: String::new(),
+            from: String::new(),
             headers,
             body: body.to_string().into_bytes(),
         }
