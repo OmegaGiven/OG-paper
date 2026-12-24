@@ -73,7 +73,7 @@ jobs:
   ios-simulator:
     name: iOS runs in the Simulator
     if: inputs.ios_version != ''
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -118,7 +118,7 @@ jobs:
     name: iOS build, sign, upload
     needs: [number, ios-simulator]
     if: inputs.ios_version != ''
-    runs-on: macos-latest
+    runs-on: macos-26
     env:
       APP: build/ios/Payload/OG Paper.app
     steps:
@@ -181,7 +181,7 @@ jobs:
     name: Mac build, launch test, sign, upload
     needs: number
     if: inputs.mac_version != ''
-    runs-on: macos-latest
+    runs-on: macos-26
     env:
       APP: dist/OG Paper.app
     steps:

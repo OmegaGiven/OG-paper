@@ -6,7 +6,7 @@ Current state (og-paper task #827, 2026-11-18). The old six-workflow Apple flow 
 Apple store builds run on GitHub Actions from GitHub's copy of the repo
 (github.com/OmegaGiven/OG-paper). A change on the forge reaches them only after
 `forge publish og-paper` (the owner's step). Nothing here releases to the public by itself:
-Apple versions are set to **manual release** and Play uploads go to a **testing track**.
+Apple versions are set to **release after approval** (live as soon as Apple approves) and Play uploads go to a **testing track**.
 Google Play releases run from the forge itself (`scripts/play-release.sh`), no publish needed.
 
 | Store | Workflow | What it does |
@@ -17,12 +17,15 @@ Google Play releases run from the forge itself (`scripts/play-release.sh`), no p
 | GitHub release | `release.yml` (tag `v*`) | every platform's files on a GitHub release |
 | Private Android mirror | `scripts/publish-android-vault.sh` | APK on the vault (og-host1), not a store |
 
-**State (2026-12-15, task #1864, draw on pictures, APK 0.2.247):** vault web and vault APK are live
-(both built on og-host1). NOT done: the private and public mirrors (`scripts/release-mirror.sh --apk`,
-then `--public --apk`): the leak audit in og-vault `package/leak-audit.py` reads two word lists inside
-the APK's `libog_paper.so` (SVG attribute names, `ma` + `sk-border-…`; locale codes, `sk-SK…`) as API
-keys; it needs an exception there. The stores and the public web (`web-dist`) do not have this change:
-App Store iOS is 1.2, Play closed testing 1.5 (1005), internal 1.4. They wait for the owner's yes.
+**State (2026-12-24, task #2511, settings on one page):** live on the vault web and APK, the private
+and public mirrors and the demo vault (0.3.2, commit fd27df0), and `web-dist` (dc39c66;
+ogstudio.org/paper follows when omegagiven-com bumps its two submodules). Apple: iOS and Mac 1.3 wait
+for the publish to GitHub (request #137), then Apple release with `ios_version=1.3 mac_version=1.3
+submit=true`. Google Play is shelved (owner, 2026-12-24).
+
+**Before an iOS release:** a build made with the iOS 27 SDK (Xcode 27) crashes at launch, because
+winit has no UIScene lifecycle. `apple.yml` runs on GitHub's `macos-26` image (Xcode 26), which is
+fine; do not move it to a newer Xcode until that is fixed.
 
 ## Apple: one path
 
