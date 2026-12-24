@@ -11,11 +11,9 @@ export default {
     const hub = await startHub();
     const link = await hub.pageLink('First page');
     await t.open();
-    await t.caption('Menu › Share live');
-    await t.tap('Menu');
-    await t.tap('Share live');
-    const box = await t.find(/^Paste a link/);
-    await t.tap(box);
+    await t.caption('Settings › Share live');
+    await t.tap('Settings');
+    await t.tap(/^Paste a link/);
     if (t.phone) {
       const focus = await t.b.eval(`document.activeElement?.getAttribute('enterkeyhint')`);
       t.check(focus === 'done', 'the phone keyboard comes up for the box');

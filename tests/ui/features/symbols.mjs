@@ -1,4 +1,4 @@
-// Menu › Symbols: flowchart, electrical and mechanical symbols. Placed,
+// Settings › Symbols: flowchart, electrical and mechanical symbols. Placed,
 // a symbol is a group with pins; in diagram mode a line drawn from a pin
 // is joined to it, and stays on it when the symbol moves.
 export default {
@@ -15,11 +15,11 @@ export default {
     };
     const px = (x, y) => [t.w / 2 + x, t.h / 2 + y];
     const near = (p, q) => Math.abs(p[0] - q[0]) < 1.5 && Math.abs(p[1] - q[1]) < 1.5;
-    await t.caption('Diagram mode on, then Menu › Symbols › Electrical › Resistor');
-    await t.tap('Menu');
-    await t.tap('Diagram');
-    if (await t.maybe('Views', 300)) await t.tap('Menu');
-    await t.tap('Menu');
+    await t.caption('Diagram mode on, then Settings › Symbols › Electrical › Resistor');
+    await t.tap('Settings');
+    await t.tap('Diagram mode');
+    await t.tap('Close settings');
+    await t.tap('Settings');
     await t.tap('Symbols');
     await t.tap('Electrical');
     await t.shot('panel');

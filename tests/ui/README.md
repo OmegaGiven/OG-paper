@@ -26,9 +26,9 @@ export default {
   title: 'Bookmarks: save a view',    // the demo's opening caption
   async run(t) {
     await t.open();                   // the app, nothing saved
-    await t.caption('Menu › Bookmarks');   // a caption in the demo
-    await t.tap('Menu');              // widgets by name (see below)
-    await t.tap('Bookmarks');
+    await t.caption('Settings › Bookmarks');   // a caption in the demo
+    await t.tap('Settings');          // widgets by name (see below)
+    await t.tap('Views');
     await t.tap(await t.el('.og-card input'));  // page elements by selector
     await t.type('Start');
     await t.wait(async () => (await t.state()).bookmarks.length === 1, 'the bookmark is saved');
@@ -44,3 +44,17 @@ in `ui.rs` with `named()`), so tests keep working when the layout moves.
 net, ...). `startHub()` runs a page server for workspace and sharing tests.
 
 Then add the test to its features' rows in `FEATURES.md` (`ui:<name>`).
+
+## On a forge runner
+
+og-host1 has Playwright's Chromium (if not: `npx playwright install chromium`)
+and a GPU. Without these settings the canvas is blank in screenshots:
+
+    export BROWSER=$(ls /cache/ms-playwright/chromium-*/chrome-linux*/chrome | sort -V | tail -1)
+    export UI_GPU_FLAGS="--use-angle=gl-egl --use-gl=angle --enable-features=Vulkan"
+    export UI_MIRROR=1
+
+UI_MIRROR copies each frame the app draws onto a plain canvas over it: the
+browsers there often leave the app's own canvas out of a screenshot.
+Drawing is slow there with it on, so set it only for screenshots and for the
+tests that read pixels (`measure`, `draw-on-picture`).

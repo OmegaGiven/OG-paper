@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Copyright (c) 2026 OmegaGiven and contributors
 
-//! Symbols (Menu › Symbols, the Diagram symbols plugin, and `{"add":
+//! Symbols (Settings › Symbols, the Diagram symbols plugin, and `{"add":
 //! "symbol"}`): flowchart, electrical and mechanical symbols, like
 //! draw.io's. A symbol is a group of plain shapes and texts with pins
 //! (`ShapeKind::Pin`): in diagram mode, lines and arrows drawn to a pin
@@ -544,7 +544,7 @@ impl App {
         Some((b, ids))
     }
 
-    /// Menu › Symbols: symbol `i` in the middle of the screen, selected.
+    /// Settings › Symbols: symbol `i` in the middle of the screen, selected.
     pub(crate) fn place_symbol(&mut self, i: usize) {
         let Some(sym) = SYMBOLS.get(i) else { return };
         let [w, h] = self.size();

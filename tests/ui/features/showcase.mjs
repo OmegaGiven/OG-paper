@@ -331,9 +331,9 @@ export default {
     // ==== 2. A headset, on paper ============================================
     await t.caption('Next door: an open-source headset — a theoretical block diagram');
     await pan(2100, 0);
-    await t.tap('Menu');
-    await t.tap('Diagram');
-    if (await t.has('Views')) await t.tap('Menu');
+    await t.tap('Settings');
+    await t.tap('Diagram mode');
+    await t.tap('Close settings');
     const E = (x, y) => [2100 + x, y];
     await write(...E(-880, -575), ['OG Headset — multipoint Bluetooth + dongle + mixer (theoretical)'], 'Slot 8');
     await t.caption('Diagram mode: blocks, then wires that snap to green connection points');
@@ -510,7 +510,7 @@ export default {
 
     // ==== 6. All of it =====================================================
     await t.caption('And all of it is one page');
-    await t.tap('Menu');
+    await t.tap('Settings');
     await t.tap('Home');
     await pause(1500);
     cam[0] = 0; cam[1] = 0;

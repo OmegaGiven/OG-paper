@@ -13,6 +13,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use egui::{pos2, vec2, Align2, Color32, Id, Order, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 use ogpaper_core::{Brush, Dash};
 
+pub mod settings_page;
+
 use crate::font::{self, Align, ALIGNS};
 use crate::hotbar::{self, Preset};
 use crate::objects::TextStyle;
@@ -388,13 +390,49 @@ impl std::fmt::Debug for InkSettings {
 pub enum Menu {
     None,
     Tools,
-    /// The radial toolbar's fan.
-    Bar,
-    /// The settings button's fan (canvas commands).
+    /// The settings page.
     App,
 }
 
-/// Commands in the settings fan. The app decides which ones exist here
+/// Where the tools are picked from: one or the other, never both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ToolsFrom {
+    /// The quick bar (with its toolbars and inventory).
+    #[default]
+    Bar,
+    /// The reticle: a round button whose tools fan out around it.
+    Reticle,
+    /// Neither (keys, and a clear canvas).
+    Hidden,
+}
+
+impl ToolsFrom {
+    pub const ALL: [ToolsFrom; 3] = [ToolsFrom::Bar, ToolsFrom::Reticle, ToolsFrom::Hidden];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ToolsFrom::Bar => "bar",
+            ToolsFrom::Reticle => "reticle",
+            ToolsFrom::Hidden => "hidden",
+        }
+    }
+
+    /// As kept in the prefs. Before there was one setting there were three
+    /// (`radialbar`, `hide_bar`, `hide_tools`), and both could show.
+    pub fn from_prefs(p: &crate::prefs::Prefs) -> Self {
+        let on = |k: &str| p.get(k).is_some_and(|v| v == "on");
+        match p.get("toolsfrom").map(|v| v.as_str()) {
+            Some("reticle") => ToolsFrom::Reticle,
+            Some("hidden") => ToolsFrom::Hidden,
+            Some(_) => ToolsFrom::Bar,
+            None if on("hide_bar") && on("hide_tools") => ToolsFrom::Hidden,
+            None if on("hide_bar") || on("radialbar") => ToolsFrom::Reticle,
+            None => ToolsFrom::Bar,
+        }
+    }
+}
+
+/// Commands on the settings page. The app decides which ones exist here
 /// (the web page adds bookmarks, the timeline, full screen and the tour).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -417,36 +455,18 @@ pub enum AppItem {
     Symbols,
     /// Rulers along the top and left edges.
     Rulers,
-    /// Move the controls around (now inside the Layout window).
-    #[allow(dead_code)]
-    Layout,
-    /// Set your own keys.
-    Hotkeys,
-    /// The quick toolbar as a fan from the bottom-right corner.
-    RadialBar,
-    /// Show or hide the tool button, the tool panel, the quick toolbar.
-    ShowTools,
-    ShowPanel,
-    ShowBar,
-    /// Background grid: off, lines, dots.
-    Grid,
-    Dark,
     Import,
     Merge,
     Changes,
     Folder,
-    Live,
     Pages,
     /// Pages kept in the signed-in account (a hosted site, e.g.
     /// omegagiven.com/paper): the page's own panel.
     Account,
-    /// Connect to a server (opens Pages on it).
-    Connect,
-    LayoutMenu,
-    Plugins,
     New,
     Open,
     Save,
+    SaveAs,
     Home,
     /// Put a picture from a file on the canvas.
     Picture,
@@ -454,91 +474,6 @@ pub enum AppItem {
     Timeline,
     FullScreen,
     Tour,
-}
-
-/// The settings list's sections, in order, and their items in order.
-const APP_SECTIONS: [(&str, &[AppItem]); 5] = [
-    (
-        "Canvas",
-        &[
-            AppItem::New,
-            AppItem::Open,
-            AppItem::Save,
-            AppItem::Pages,
-            AppItem::Account,
-            AppItem::Export,
-        ],
-    ),
-    (
-        "Add",
-        &[
-            AppItem::Paste,
-            AppItem::Picture,
-            AppItem::Library,
-            AppItem::Import,
-            AppItem::Diagram,
-            AppItem::Symbols,
-            AppItem::Layers,
-        ],
-    ),
-    (
-        "Find",
-        &[
-            AppItem::Search,
-            AppItem::Bookmarks,
-            AppItem::Timeline,
-            AppItem::Home,
-            AppItem::Frames,
-            AppItem::Rulers,
-        ],
-    ),
-    (
-        "Share & sync",
-        &[
-            AppItem::Connect,
-            AppItem::Live,
-            AppItem::Folder,
-            AppItem::Merge,
-            AppItem::Changes,
-        ],
-    ),
-    (
-        "App",
-        &[
-            AppItem::LayoutMenu,
-            AppItem::Plugins,
-            AppItem::Hotkeys,
-            AppItem::FullScreen,
-            AppItem::Tour,
-        ],
-    ),
-];
-
-/// The items there are, grouped: (section heading, its items). Items no
-/// section names go under the last one.
-fn app_sections(items: &[AppItem]) -> Vec<(&'static str, Vec<AppItem>)> {
-    let mut out: Vec<(&'static str, Vec<AppItem>)> = APP_SECTIONS
-        .iter()
-        .map(|(name, these)| {
-            (
-                *name,
-                these
-                    .iter()
-                    .copied()
-                    .filter(|i| items.contains(i))
-                    .collect(),
-            )
-        })
-        .collect();
-    for &i in items {
-        if !APP_SECTIONS.iter().any(|(_, these)| these.contains(&i)) {
-            if let Some(last) = out.last_mut() {
-                last.1.push(i);
-            }
-        }
-    }
-    out.retain(|s| !s.1.is_empty());
-    out
 }
 
 impl AppItem {
@@ -553,29 +488,18 @@ impl AppItem {
             AppItem::Frames => "Frames",
             AppItem::Symbols => "Symbols",
             AppItem::Rulers => "Rulers",
-            AppItem::Layout => "Edit layout",
-            AppItem::Hotkeys => "Hotkeys",
-            AppItem::RadialBar => "Radial toolbar",
-            AppItem::ShowTools => "Tool button",
-            AppItem::ShowPanel => "Tool panel",
-            AppItem::ShowBar => "Quick toolbar",
-            AppItem::Grid => "Grid",
-            AppItem::Dark => "Dark mode",
             AppItem::Import => "Import canvas",
             AppItem::Merge => "Merge copy",
-            AppItem::Changes => "Save changes",
+            AppItem::Changes => "Save changes only",
             AppItem::Folder => "Sync folder",
-            AppItem::Live => "Share live",
-            AppItem::Pages => "Pages",
+            AppItem::Pages => "All pages",
             AppItem::Account => "My account",
-            AppItem::Connect => "Connect to server",
-            AppItem::LayoutMenu => "UI settings",
-            AppItem::Plugins => "Plugins",
-            AppItem::New => "New canvas",
+            AppItem::New => "New",
             AppItem::Open => "Open",
-            AppItem::Save => "Save copy",
+            AppItem::Save => "Save",
+            AppItem::SaveAs => "Save as",
             AppItem::Home => "Home",
-            AppItem::Picture => "Insert picture / PDF",
+            AppItem::Picture => "Picture / PDF",
             AppItem::Bookmarks => "Views",
             AppItem::Timeline => "Timeline",
             AppItem::FullScreen => "Full screen",
@@ -594,27 +518,16 @@ impl AppItem {
             AppItem::Frames => Action::FramesPanel,
             AppItem::Symbols => Action::SymbolsPanel,
             AppItem::Rulers => Action::Rulers,
-            AppItem::Layout => Action::EditLayout,
-            AppItem::Hotkeys => Action::Hotkeys,
-            AppItem::RadialBar => Action::RadialBar,
-            AppItem::ShowTools => Action::ShowTools,
-            AppItem::ShowPanel => Action::ShowPanel,
-            AppItem::ShowBar => Action::ShowBar,
-            AppItem::Grid => Action::Grid,
-            AppItem::Dark => Action::Dark,
             AppItem::Import => Action::Import,
             AppItem::Merge => Action::MergeCopy,
             AppItem::Changes => Action::SaveChanges,
             AppItem::Folder => Action::SyncFolder,
-            AppItem::Live => Action::LivePanel,
             AppItem::Pages => Action::PagesPanel,
             AppItem::Account => Action::AccountPanel,
-            AppItem::Connect => Action::ConnectPanel,
-            AppItem::LayoutMenu => Action::LayoutMenu,
-            AppItem::Plugins => Action::PluginsPanel,
             AppItem::New => Action::New,
             AppItem::Open => Action::Open,
-            AppItem::Save => Action::SaveAs,
+            AppItem::Save => Action::Save,
+            AppItem::SaveAs => Action::SaveAs,
             AppItem::Home => Action::Home,
             AppItem::Picture => Action::Picture,
             AppItem::Bookmarks => Action::Bookmarks,
@@ -673,10 +586,11 @@ pub struct UiState {
     pub grid: GridMode,
     /// Diagram mode: lines and arrows stick to what they touch.
     pub diagram: bool,
-    /// The quick toolbar as a fan from the bottom-right corner (tools move
-    /// bottom left, their settings top right).
-    pub radial_bar: bool,
-    /// The frame time readout shows (UI settings › Show frame time), and
+    /// Where the tools are picked from (Settings › Tools from).
+    pub tools_from: ToolsFrom,
+    /// The settings page: its search and what it is showing.
+    pub settings: settings_page::State,
+    /// The frame time readout shows (Settings › Frame time), and
     /// its text.
     pub perf: bool,
     pub perf_text: String,
@@ -701,7 +615,6 @@ pub struct UiState {
     pub people_here: Vec<(u64, String, Color32)>,
     /// Whose view is being followed.
     pub following: Option<u64>,
-    pub live_open: bool,
     pub join_text: String,
     /// Signing in to a page server: user name, password.
     pub sign_in: (String, String),
@@ -721,29 +634,25 @@ pub struct UiState {
     pub pages_drop: Option<(usize, String, bool, String)>,
     /// Folded-shut rows in Pages ("dev", "s<i>", "s<i>/<folder>").
     pub tree_closed: std::collections::HashSet<String>,
-    /// Connect to server: open, what is typed, focused once.
-    pub connect_open: bool,
+    /// Connect to server: the address typed.
     pub connect_addr: String,
-    pub connect_focused: bool,
     pub relay_text: Option<String>,
     pub pages_open: bool,
-    pub layout_open: bool,
     /// Whose tools and settings: (server URL, "" this device; label), and
     /// the one in use (see `profile`).
     pub profile_choices: Vec<(String, String)>,
     pub profile_in_use: String,
-    pub plugins_open: bool,
     /// The Layers panel: open, its rows (top first), a name being edited,
     /// and how many things are selected (for "Move selection here").
     pub layers_open: bool,
     pub layer_rows: Vec<crate::layers::LayerRow>,
-    /// Menu › Frames, and the frames it lists.
+    /// Settings › Frames, and the frames it lists.
     pub frames_open: bool,
-    /// Menu › Symbols, and the category shown.
+    /// Settings › Symbols, and the category shown.
     pub symbols_open: bool,
     pub symbols_cat: usize,
     pub frame_rows: Vec<crate::frames::FrameRow>,
-    /// Rulers on (Menu › Rulers), and their mapping this frame.
+    /// Rulers on (Settings › Rulers), and their mapping this frame.
     pub rulers: bool,
     pub ruler: crate::measure::Ruler,
     /// The selection's X, Y, W, H and turn as shown (and typed), and which
@@ -778,11 +687,8 @@ pub struct UiState {
     pub servers: Vec<ServerView>,
     pub add_server_text: String,
     pub name_text: Option<String>,
-    /// Hidden by the person (Settings): the tool button, the tool panel,
-    /// the quick toolbar.
-    pub hide_tools: bool,
+    /// The tool panel is hidden by the person (Settings).
     pub hide_panel: bool,
-    pub hide_bar: bool,
     /// Saved views in toolbar slots, the current view (filled in by the app
     /// each frame) and a view to fly to (for the app).
     pub views: std::collections::BTreeMap<u32, hotbar::View>,
@@ -804,9 +710,8 @@ pub struct UiState {
     pub fly_to: Option<String>,
     /// Actions a slot asked for (undo, redo), handed out with this frame's.
     pub queued: Vec<Action>,
-    /// Hotkeys: the keymap, its menu, and the binding waiting for a key.
+    /// Hotkeys: the keymap, and the binding waiting for a key.
     pub keys: crate::hotkeys::Keymap,
-    pub keys_open: bool,
     pub key_capture: Option<String>,
     /// Where the controls sit, and whether they are being moved.
     pub layout: crate::layout::Layout,
@@ -842,7 +747,7 @@ pub struct UiState {
     pub strokes: usize,
     pub message: Option<String>,
     pub touch_ui: bool,
-    /// What the settings fan offers, in order.
+    /// The commands there are here (the settings page shows these).
     pub app_items: Vec<AppItem>,
     /// Timeline view open (its fan item shows as active).
     pub timeline_on: bool,
@@ -930,32 +835,31 @@ pub struct UiState {
     pub presets_dirty: bool,
 }
 
-/// The settings list in the apps (the web page sends its own). Phones and
-/// tablets have no file dialogs yet: no Open, Import, Merge, Changes,
+/// The commands in the apps (the web page sends its own). Phones and
+/// tablets have no file dialogs yet (Open shows the pages there): no Import, Merge, Changes,
 /// Folder, Export or Insert picture there.
 fn default_app_items() -> Vec<AppItem> {
     let all = [
         AppItem::Pages,
         AppItem::New,
         AppItem::Open,
+        AppItem::Save,
+        AppItem::SaveAs,
         AppItem::Import,
         AppItem::Merge,
         AppItem::Changes,
         AppItem::Folder,
-        AppItem::Live,
-        AppItem::Connect,
         AppItem::Export,
         AppItem::Paste,
         AppItem::Library,
         AppItem::Picture,
         AppItem::Home,
         AppItem::Search,
-        AppItem::LayoutMenu,
-        AppItem::Plugins,
         AppItem::Diagram,
         AppItem::Layers,
         AppItem::Frames,
-        AppItem::Hotkeys,
+        AppItem::Symbols,
+        AppItem::Rulers,
     ];
     let files = cfg!(any(desktop, target_arch = "wasm32"));
     all.into_iter()
@@ -963,8 +867,7 @@ fn default_app_items() -> Vec<AppItem> {
             files
                 || !matches!(
                     i,
-                    AppItem::Open
-                        | AppItem::Import
+                    AppItem::Import
                         | AppItem::Merge
                         | AppItem::Changes
                         | AppItem::Folder
@@ -1035,10 +938,9 @@ impl Default for UiState {
             message: None,
             touch_ui: false,
             app_items: default_app_items(),
-            hide_tools: false,
             hide_panel: false,
-            hide_bar: false,
-            radial_bar: false,
+            tools_from: ToolsFrom::Bar,
+            settings: Default::default(),
             dark: false,
             hints: true,
             fullscreen: false,
@@ -1051,7 +953,6 @@ impl Default for UiState {
             live: None,
             people_here: Vec::new(),
             following: None,
-            live_open: false,
             join_text: String::new(),
             sign_in: (String::new(), String::new()),
             server_login: None,
@@ -1062,15 +963,11 @@ impl Default for UiState {
             pages_drag: None,
             pages_drop: None,
             tree_closed: Default::default(),
-            connect_open: false,
             connect_addr: String::new(),
-            connect_focused: false,
             relay_text: None,
             pages_open: false,
-            layout_open: false,
             profile_choices: Vec::new(),
             profile_in_use: String::new(),
-            plugins_open: false,
             layers_open: false,
             layer_rows: Vec::new(),
             rulers: false,
@@ -1104,7 +1001,6 @@ impl Default for UiState {
             view_now: None,
             fly_to: None,
             keys: Default::default(),
-            keys_open: false,
             key_capture: None,
             diagram: false,
             layout: Default::default(),
@@ -1184,6 +1080,7 @@ impl UiState {
     /// Close every menu (a tap on the canvas does this).
     pub fn close_menus(&mut self) {
         self.menu = Menu::None;
+        self.key_capture = None;
         self.bar_menu = false;
         self.bar_rename = None;
         // A tap off the inventory closes it too (a held tool goes back).
@@ -1221,13 +1118,11 @@ impl UiState {
             || self.bar_menu
             || self.bag_open
             || self.search_open
-            || self.lib_open
-            || self.keys_open;
+            || self.lib_open;
         self.close_menus();
         self.bag_open = false;
         self.search_open = false;
         self.lib_open = false;
-        self.keys_open = false;
         any
     }
 
@@ -1438,8 +1333,8 @@ pub enum Action {
     SaveChanges,
     /// Start or stop syncing through a shared folder.
     SyncFolder,
-    /// Open or close the Share live panel.
-    LivePanel,
+    /// Save now, where the canvas is kept.
+    Save,
     /// Host this canvas (desktop).
     HostStart,
     /// The browser's no-server hosting card (WebRTC invites).
@@ -1450,8 +1345,10 @@ pub enum Action {
     NewLinks,
     /// Open or close Pages (this device's pages and the servers').
     PagesPanel,
-    /// Open or close the Layout window (what shows, grid, edit layout).
-    LayoutMenu,
+    /// Open the settings page (or close it).
+    Settings,
+    /// Where the tools are picked from.
+    SetToolsFrom(ToolsFrom),
     /// The background: 0 plain paper, 1 grid lines, 2 dots.
     SetGrid(u8),
     /// Portal tool: new portals show this view.
@@ -1462,8 +1359,6 @@ pub enum Action {
     PortalGo,
     /// The selected portals show the chosen view instead.
     PortalRetarget,
-    /// Open or close Plugins.
-    PluginsPanel,
     /// Pick a plugin (.wasm) or pack (.ogpack) to install.
     PluginInstall,
     /// Plugin, button id.
@@ -1499,8 +1394,6 @@ pub enum Action {
     Join,
     /// Sign in to the page server with `UiState::sign_in`.
     ServerSignIn,
-    /// Open Connect to server.
-    ConnectPanel,
     /// Connect to the server typed in Connect to server.
     ConnectServer,
     /// Sign in to server `i`'s account (Pages) with `UiState::sign_in`.
@@ -1578,14 +1471,8 @@ pub enum Action {
     Diagram,
     /// Start moving the controls around.
     EditLayout,
-    /// Open the hotkeys menu.
-    Hotkeys,
-    /// Switch the quick toolbar between a bar and a fan.
-    RadialBar,
-    /// Show / hide the tool button, the tool panel, the quick toolbar.
-    ShowTools,
+    /// Show / hide the tool panel.
     ShowPanel,
-    ShowBar,
     /// The hotkeys changed in the menu: save them.
     SaveKeys,
     /// Save the selection to the library.
@@ -1682,13 +1569,8 @@ struct Geo {
     tool: Pos2,
     /// The settings button, top right by default.
     app: Pos2,
-    /// The arcs the tool and settings fans open along (start, sweep).
+    /// The arc the reticle's tools fan out along (start, sweep).
     tool_arc: (f32, f32),
-    #[allow(dead_code)]
-    app_arc: (f32, f32),
-    /// Radial toolbar: its button and arc.
-    bar: Pos2,
-    bar_arc: (f32, f32),
 }
 
 /// Everyone else on a live page: a round initials badge each, in their
@@ -1857,13 +1739,10 @@ fn geo(ctx: &egui::Context, st: &UiState) -> Geo {
     let r = if touch { 30.0 } else { 24.0 } * k;
     let m = if touch { 18.0 } else { 16.0 } * k.max(0.75);
     let corner_br = pos2(screen.right() - m - r, screen.bottom() - m - r);
-    // Radial toolbar: tools bottom left, the toolbar's fan bottom right.
     let tool = match lay.tool {
-        _ if st.radial_bar => pos2(screen.left() + m + r, screen.bottom() - m - r),
-        Some(f) => at_frac(screen, f, m + r),
-        None => corner_br,
+        Some(f) if st.tools_from == ToolsFrom::Reticle => at_frac(screen, f, m + r),
+        _ => corner_br,
     };
-    let bar = corner_br;
     let app = match lay.app {
         Some(f) => at_frac(screen, f, m + r),
         None => pos2(screen.right() - m - r, screen.top() + m + r),
@@ -1877,15 +1756,12 @@ fn geo(ctx: &egui::Context, st: &UiState) -> Geo {
             p
         }
     };
-    let (tool, bar, app) = (lift(tool), lift(bar), lift(app));
+    let (tool, app) = (lift(tool), lift(app));
     Geo {
         app,
         r,
         tool,
         tool_arc: crate::layout::fan_arc(frac_of(screen, tool)),
-        app_arc: crate::layout::fan_arc(frac_of(screen, app)),
-        bar,
-        bar_arc: crate::layout::fan_arc(frac_of(screen, bar)),
     }
 }
 
@@ -1916,16 +1792,12 @@ pub fn draw(ctx: &egui::Context, st: &mut UiState) -> Vec<Action> {
         };
         let on_fan = on_widget(Id::new("tool_btn"))
             || on_widget(Id::new("app_btn"))
-            || on_widget(Id::new("rbar_btn"))
+            || on_widget(Id::new("ret_inv"))
             || [false, true]
                 .into_iter()
                 .any(|r| on_widget(Id::new(("ur", r))))
             || (0..TOOLS.len()).any(|i| on_widget(Id::new(("tool", i))))
-            || (0..64).any(|i| on_widget(Id::new(("ptool", i))))
-            || (0..st.app_items.len() + 4).any(|i| on_widget(Id::new(("app_item", i))))
-            || (0..hotbar::BAR + 4).any(|i| on_widget(Id::new(("rbar", i))))
-            || (0..st.toolbars.len())
-                .any(|k| (0..hotbar::BAR).any(|i| on_widget(Id::new(("rbar_o", k, i)))));
+            || (0..64).any(|i| on_widget(Id::new(("ptool", i))));
         let hit = ctx.layer_id_at(pos).map(|l| l.id);
         // A drop-down menu open in a panel (workspace actions) floats
         // outside it: a press there belongs to the panel.
@@ -1933,10 +1805,10 @@ pub fn draw(ctx: &egui::Context, st: &mut UiState) -> Vec<Action> {
         let on = |names: &[&str]| {
             in_popup || hit.is_some_and(|id| names.iter().any(|n| id == Id::new(*n)))
         };
-        if st.menu != Menu::None && !on_fan && !on(&["app_menu_list"]) {
+        if st.menu != Menu::None && !on_fan && !on(&["settings"]) {
             st.menu = Menu::None;
         }
-        let off_bars = !on(&["toolbar_menu", "inventory", "quick_bar", "radial_bar"]) && !on_fan;
+        let off_bars = !on(&["toolbar_menu", "inventory", "quick_bar"]) && !on_fan;
         // Holding a tool from the inventory, a press off it only lets go
         // of the tool (the inventory stays open).
         // (Taken every frame, so a press on a bar doesn't linger and
@@ -1947,24 +1819,12 @@ pub fn draw(ctx: &egui::Context, st: &mut UiState) -> Vec<Action> {
             if st.bar_menu && off_bars {
                 st.bar_menu = false;
             }
-            if st.bag_open && !on(&["inventory", "quick_bar", "radial_bar"]) && !on_fan {
+            if st.bag_open && !on(&["inventory", "quick_bar"]) && !on_fan {
                 st.bag_open = false;
             }
         }
-        if st.live_open && !on(&["live"]) && !on_fan {
-            st.live_open = false;
-        }
         if st.pages_open && !on(&["pages"]) && !on_fan {
             st.pages_open = false;
-        }
-        if st.connect_open && !on(&["connect"]) && !on_fan {
-            st.connect_open = false;
-        }
-        if st.layout_open && !on(&["layout_menu"]) && !on_fan {
-            st.layout_open = false;
-        }
-        if st.plugins_open && !on(&["plugins"]) && !on_fan {
-            st.plugins_open = false;
         }
     }
     if st.layout_edit {
@@ -1990,7 +1850,8 @@ pub fn draw(ctx: &egui::Context, st: &mut UiState) -> Vec<Action> {
         .flat_map(|(i, p)| p.buttons.iter().map(move |b| (i, b.clone())))
         .take(64)
         .collect();
-    let tool_slots = ring_slots(TOOLS.len() + 2 + ptools.len(), g.r, g.tool_arc.1);
+    // Last, the toolbars and inventory.
+    let tool_slots = ring_slots(TOOLS.len() + 3 + ptools.len(), g.r, g.tool_arc.1);
     if t > 0.0 {
         let reach = fan_reach(&tool_slots, g.r) * t + g.r * 1.2;
         tool_halo = reach + g.r * 0.6;
@@ -2001,8 +1862,11 @@ pub fn draw(ctx: &egui::Context, st: &mut UiState) -> Vec<Action> {
     }
     let bbox = bbox.expand(4.0);
     let screen = ctx.content_rect();
-    // The tool button and its fan (Settings > Tool button can hide them).
-    if !st.hide_tools {
+    // The reticle: the tool button and its fan (Settings › Tools from),
+    // instead of the quick bar.
+    // Not over the settings page, where the screen has no room beside it.
+    let covered = st.menu == Menu::App && screen.width() < 1200.0;
+    if st.tools_from == ToolsFrom::Reticle && !covered {
         egui::Area::new(Id::new("controls"))
             .order(Order::Foreground)
             .fixed_pos(bbox.min)
@@ -2143,6 +2007,37 @@ pub fn draw(ctx: &egui::Context, st: &mut UiState) -> Vec<Action> {
                     }
                 }
 
+                // ---- the toolbars and inventory, in place of the fan
+                if t > 0.0 {
+                    let (radius, frac) = tool_slots[TOOLS.len() + 2 + ptools.len()];
+                    let a = g.tool_arc.0 + g.tool_arc.1 * frac;
+                    let pc = g.tool + Vec2::angled(a) * radius * t;
+                    let rr = g.r * 0.9 * t.max(0.3);
+                    let resp = ui.interact(
+                        Rect::from_center_size(pc, Vec2::splat(2.0 * rr)),
+                        Id::new("ret_inv"),
+                        Sense::click(),
+                    );
+                    named(&resp, "Inventory");
+                    disc(
+                        &p,
+                        pc,
+                        rr,
+                        if resp.hovered() { Color32::WHITE } else { FACE },
+                        false,
+                    );
+                    toolbars_icon(&p, pc, rr * 0.9, st.active_bar + 1);
+                    if t > 0.9 {
+                        let out = Vec2::angled(a);
+                        label(&p, pc + out * (rr + 16.0) + vec2(0.0, 2.0), "Inventory");
+                    }
+                    if resp.clicked() {
+                        st.menu = Menu::None;
+                        st.bar_menu = true;
+                        st.bag_open = true;
+                    }
+                }
+
                 // ---- main buttons
                 let tool_resp = ui.interact(
                     Rect::from_center_size(g.tool, Vec2::splat(2.0 * g.r)),
@@ -2168,6 +2063,7 @@ pub fn draw(ctx: &egui::Context, st: &mut UiState) -> Vec<Action> {
                     st.menu = if st.menu == Menu::Tools {
                         Menu::None
                     } else {
+                        st.bar_menu = false;
                         Menu::Tools
                     };
                 }
@@ -2186,9 +2082,6 @@ pub fn draw(ctx: &egui::Context, st: &mut UiState) -> Vec<Action> {
     }
     people_strip(ctx, st, &g, &mut actions);
     quick_bar(ctx, st, &g);
-    if st.radial_bar && !st.hide_bar {
-        radial_bar(ctx, st, &g);
-    }
     if st.perf && !st.perf_text.is_empty() {
         egui::Area::new(Id::new("perf"))
             .order(Order::Tooltip)
@@ -2212,7 +2105,8 @@ pub fn draw(ctx: &egui::Context, st: &mut UiState) -> Vec<Action> {
     tool_panel(ctx, st, &mut actions);
     text_editor(ctx, st, &mut actions);
 
-    app_menu(ctx, st, &g, &mut actions);
+    settings_button(ctx, st, &g, &mut actions);
+    settings_page::draw(ctx, st, &mut actions);
 
     // Picker loupe: a disc above the finger showing the color under it.
     if let Some((at, col)) = st.pick_preview {
@@ -2242,27 +2136,10 @@ pub fn draw(ctx: &egui::Context, st: &mut UiState) -> Vec<Action> {
     if st.lib_open {
         library_panel(ctx, st, &mut actions);
     }
-    if st.keys_open {
-        hotkeys_panel(ctx, st, &mut actions);
-    }
-    if st.live_open {
-        live_panel(ctx, st, &mut actions);
-    }
     if st.pages_open {
         pages_panel(ctx, st, &mut actions);
     } else if st.account.prompt || st.account.pair.is_some() {
         account_card(ctx, st, &mut actions);
-    }
-    if st.connect_open {
-        connect_panel(ctx, st, &mut actions);
-    } else {
-        st.connect_focused = false;
-    }
-    if st.layout_open {
-        layout_panel(ctx, st, &mut actions);
-    }
-    if st.plugins_open {
-        plugins_panel(ctx, st, &mut actions);
     }
     if st.layers_open {
         layers_panel(ctx, st, &g, &mut actions);
@@ -2357,7 +2234,7 @@ fn quick_bar(ctx: &egui::Context, st: &mut UiState, g: &Geo) {
     let mut s = (if touch { 44.0 } else { 38.0 } * ui_scale(screen)).max(26.0);
     // Bottom row, between the panel button and undo / redo, if it fits;
     // else a row above them.
-    let right = g.tool.x - g.r - 12.0;
+    let right = screen.right() - m;
     let left = screen.left() + m + if touch { 64.0 } else { 52.0 };
     // Past the hold slot: the extra slots, and "+" to add one.
     let ex = st.extras.len() + 1;
@@ -2377,7 +2254,7 @@ fn quick_bar(ctx: &egui::Context, st: &mut UiState, g: &Geo) {
         }
         let fit = ((avail / (s + gap)) as usize).saturating_sub(2 + ex);
         let n = fit.clamp(3, hotbar::BAR);
-        (n, g.tool.y - g.r - 14.0 - s * 0.5, screen.center().x)
+        (n, g.tool.y - s * 0.5, screen.center().x)
     };
     // Moved (Edit layout): centred where it was put, as many slots as fit.
     let (n, y, cx) = match st.layout.bar {
@@ -2398,7 +2275,7 @@ fn quick_bar(ctx: &egui::Context, st: &mut UiState, g: &Geo) {
             )
         }
         // The tool button moved: the bar stays along the bottom.
-        None if st.layout.tool.is_some() => {
+        None if st.tools_from == ToolsFrom::Reticle && st.layout.tool.is_some() => {
             let avail = screen.width() - 2.0 * m;
             let fit = ((avail / (s + gap)) as usize)
                 .saturating_sub(2 + ex)
@@ -2432,7 +2309,8 @@ fn quick_bar(ctx: &egui::Context, st: &mut UiState, g: &Geo) {
     let stack = Rect::from_min_size(pos2(x0, top), vec2(row, rows as f32 * (s + gap) - gap));
     // A portrait screen (and no place set in Edit layout): a column down
     // the left side instead, so it has the long side to itself.
-    let vertical = !st.radial_bar && st.layout.bar_is_vertical(screen.height() > screen.width());
+    let bar_on = st.tools_from == ToolsFrom::Bar;
+    let vertical = bar_on && st.layout.bar_is_vertical(screen.height() > screen.width());
     // A column on the right half grows (and opens its menus) leftward.
     let mut leftward = false;
     let (n, col_y0, col_x0) = if vertical {
@@ -2474,8 +2352,8 @@ fn quick_bar(ctx: &egui::Context, st: &mut UiState, g: &Geo) {
         (n, 0.0, 0.0)
     };
     let portrait = screen.height() > screen.width();
-    let (side, stack) = if st.radial_bar && portrait {
-        // Radial on a portrait screen: the toolbar list still opens as
+    let (side, stack) = if !bar_on && portrait {
+        // No bar, on a portrait screen: the toolbar list still opens as
         // columns from the left edge, the inventory beside them.
         let len = (hotbar::BAR + 2) as f32 * (s + gap);
         (
@@ -2485,10 +2363,13 @@ fn quick_bar(ctx: &egui::Context, st: &mut UiState, g: &Geo) {
                 vec2(1.0, len),
             ),
         )
-    } else if st.radial_bar {
+    } else if !bar_on {
         (
             Side::Above,
-            Rect::from_center_size(g.bar, Vec2::splat(2.0 * g.r)),
+            Rect::from_center_size(
+                pos2(screen.center().x, screen.bottom() - m - g.r),
+                Vec2::splat(2.0 * g.r),
+            ),
         )
     } else if vertical {
         let len = (n + 2 + ex) as f32 * (s + gap) - gap;
@@ -2514,8 +2395,7 @@ fn quick_bar(ctx: &egui::Context, st: &mut UiState, g: &Geo) {
         }
     };
 
-    // Radial toolbar: the bar is a fan from its own button (see radial_bar).
-    if !st.radial_bar && !st.hide_bar {
+    if bar_on {
         egui::Area::new(Id::new("quick_bar"))
             .order(Order::Middle)
             .fixed_pos(stack.min)
@@ -3603,7 +3483,12 @@ fn slot(ui: &mut egui::Ui, st: &mut UiState, rect: Rect, which: Slots, i: usize,
                 "View {}",
                 st.bookmark_views.get(i - 1).map_or("", |v| v.name.as_str())
             ),
-            Slots::Extra => format!("Extra {}", i + 1),
+            // Undo and redo by name; the rest by place.
+            Slots::Extra => match st.extras.get(i).copied().flatten().and_then(|p| p.cmd) {
+                Some(hotbar::SlotCmd::Undo) => "Undo".into(),
+                Some(hotbar::SlotCmd::Redo) => "Redo".into(),
+                _ => format!("Extra {}", i + 1),
+            },
             _ => format!("Slot {}", i + 1),
         },
     );
@@ -4218,11 +4103,7 @@ fn tool_panel(ctx: &egui::Context, st: &mut UiState, actions: &mut Vec<Action>) 
     let screen = ctx.content_rect();
     // Where the window starts on a desktop: bottom left by default, any
     // corner via Edit layout; it can be dragged anywhere from there.
-    let pc = if st.radial_bar {
-        crate::layout::Corner::TopLeft
-    } else {
-        st.layout.panel
-    };
+    let pc = st.layout.panel;
     let align = match pc {
         crate::layout::Corner::BottomLeft => Align2::LEFT_BOTTOM,
         crate::layout::Corner::BottomRight => Align2::RIGHT_BOTTOM,
@@ -6292,11 +6173,12 @@ fn u32c(c: Color32) -> u32 {
     u32::from_le_bytes([r, g, b, 255])
 }
 
-/// The settings button (top right) and its menu: a list of rows opening
-/// from the button toward the middle of the screen, with the zoom depth
-/// shown under the button.
-fn app_menu(ctx: &egui::Context, st: &mut UiState, g: &Geo, actions: &mut Vec<Action>) {
-    let items = st.app_items.clone();
+/// The settings button (top right), with the zoom depth shown under it.
+fn settings_button(ctx: &egui::Context, st: &mut UiState, g: &Geo, actions: &mut Vec<Action>) {
+    // The page has its own way out.
+    if st.menu == Menu::App {
+        return;
+    }
     let screen = ctx.content_rect();
     let bbox = Rect::from_center_size(g.app, Vec2::splat(2.0 * g.r))
         .union(Rect::from_center_size(
@@ -6316,166 +6198,14 @@ fn app_menu(ctx: &egui::Context, st: &mut UiState, g: &Geo, actions: &mut Vec<Ac
                 Id::new("app_btn"),
                 Sense::click(),
             );
-            named(&resp, "Menu");
-            disc(&p, g.app, g.r, FACE, st.menu == Menu::App);
+            named(&resp, "Settings");
+            disc(&p, g.app, g.r, FACE, false);
             gear_icon(&p, g.app, g.r);
             if resp.clicked() {
-                st.menu = if st.menu == Menu::App {
-                    Menu::None
-                } else {
-                    Menu::App
-                };
+                actions.push(Action::Settings);
             }
-            if st.menu != Menu::App {
-                let info = format!("10^{:.1}", st.zoom_log10 + 0.0);
-                label_right(&p, pos2(g.app.x + g.r, g.app.y + g.r + 12.0), &info);
-            }
-        });
-    if st.menu != Menu::App {
-        return;
-    }
-    // The list opens away from the screen edges the button is near.
-    let row_h = if st.touch_ui { 40.0 } else { 32.0 };
-    let w = 250.0f32.min(screen.width() - 24.0);
-    let right = g.app.x > screen.center().x;
-    let below = g.app.y < screen.center().y;
-    let x = if right { g.app.x + g.r } else { g.app.x - g.r };
-    let y = if below {
-        g.app.y + g.r + 8.0
-    } else {
-        g.app.y - g.r - 8.0
-    };
-    let room = if below {
-        screen.bottom() - y
-    } else {
-        y - screen.top()
-    } - 12.0
-        - 16.0;
-    let sections = app_sections(&items);
-    let head_h = if st.touch_ui { 28.0 } else { 24.0 };
-    let h = (items.len() as f32 * row_h + sections.len() as f32 * head_h)
-        .min(room.max(row_h * 3.0));
-    let pivot = match (right, below) {
-        (true, true) => Align2::RIGHT_TOP,
-        (true, false) => Align2::RIGHT_BOTTOM,
-        (false, true) => Align2::LEFT_TOP,
-        (false, false) => Align2::LEFT_BOTTOM,
-    };
-    egui::Area::new(Id::new("app_menu_list"))
-        .order(Order::Foreground)
-        .pivot(pivot)
-        .fixed_pos(pos2(x, y))
-        .show(ctx, |ui| {
-            ui.style_mut().visuals = egui::Visuals::light();
-            egui::Frame::new()
-                .fill(FACE)
-                .stroke(Stroke::new(1.0, EDGE))
-                .corner_radius(12.0)
-                .inner_margin(6.0)
-                .shadow(egui::Shadow {
-                    offset: [0, 3],
-                    blur: 14,
-                    spread: 0,
-                    color: Color32::from_black_alpha(45),
-                })
-                .show(ui, |ui| {
-                    ui.set_width(w);
-                    // Scroll only when it does not fit, at exactly the room
-                    // there is (a scroll area left to size itself comes out
-                    // short).
-                    egui::ScrollArea::vertical()
-                        .id_salt("app_menu_scroll")
-                        .max_height(h)
-                        .min_scrolled_height(h)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            let rows = sections.iter().flat_map(|(name, these)| {
-                                std::iter::once(Err(*name)).chain(these.iter().map(|&i| Ok(i)))
-                            });
-                            for (i, row) in rows.enumerate() {
-                                let item = match row {
-                                    Ok(item) => item,
-                                    Err(name) => {
-                                        // A section heading.
-                                        let (rect, _) =
-                                            ui.allocate_exact_size(vec2(w, head_h), Sense::hover());
-                                        let p = ui.painter();
-                                        if i > 0 {
-                                            p.hline(
-                                                rect.x_range().shrink(8.0),
-                                                rect.top() + 2.0,
-                                                Stroke::new(1.0, Color32::from_gray(228)),
-                                            );
-                                        }
-                                        p.text(
-                                            pos2(rect.left() + 10.0, rect.bottom() - 4.0),
-                                            Align2::LEFT_BOTTOM,
-                                            name.to_uppercase(),
-                                            egui::FontId::proportional(11.0),
-                                            Color32::from_gray(140),
-                                        );
-                                        continue;
-                                    }
-                                };
-                                let (rect, _) =
-                                    ui.allocate_exact_size(vec2(w, row_h), Sense::hover());
-                                let resp =
-                                    ui.interact(rect, Id::new(("app_item", i)), Sense::click());
-                                named(&resp, item.name());
-                                let p = ui.painter();
-                                if resp.hovered() {
-                                    p.rect_filled(rect, 8.0, Color32::from_rgb(240, 238, 232));
-                                }
-                                let r = row_h * 0.42;
-                                app_icon(
-                                    p,
-                                    pos2(rect.left() + row_h * 0.5, rect.center().y),
-                                    r,
-                                    item,
-                                    st.grid,
-                                    (st.hide_tools, st.hide_panel, st.hide_bar),
-                                );
-                                let on = match item {
-                                    AppItem::Timeline => Some(st.timeline_on),
-                                    AppItem::Folder => Some(st.folder_on),
-                                    AppItem::Live => Some(st.live.is_some()),
-                                    AppItem::Diagram => Some(st.diagram),
-                                    _ => None,
-                                };
-                                p.text(
-                                    pos2(rect.left() + row_h + 4.0, rect.center().y),
-                                    Align2::LEFT_CENTER,
-                                    item.name(),
-                                    egui::FontId::proportional(if st.touch_ui {
-                                        15.0
-                                    } else {
-                                        14.0
-                                    }),
-                                    INKY,
-                                );
-                                if let Some(on) = on {
-                                    // On / off, at the right.
-                                    let c = pos2(rect.right() - 18.0, rect.center().y);
-                                    let pill = Rect::from_center_size(c, vec2(26.0, 14.0));
-                                    p.rect_filled(
-                                        pill,
-                                        7.0,
-                                        if on { ACCENT } else { Color32::from_gray(205) },
-                                    );
-                                    p.circle_filled(
-                                        c + vec2(if on { 6.0 } else { -6.0 }, 0.0),
-                                        5.0,
-                                        Color32::WHITE,
-                                    );
-                                }
-                                if resp.clicked() {
-                                    st.menu = Menu::None;
-                                    actions.push(item.action());
-                                }
-                            }
-                        });
-                });
+            let info = format!("10^{:.1}", st.zoom_log10 + 0.0);
+            label_right(&p, pos2(g.app.x + g.r, g.app.y + g.r + 12.0), &info);
         });
 }
 
@@ -6494,100 +6224,13 @@ fn gear_icon(p: &egui::Painter, c: Pos2, r: f32) {
     p.circle_stroke(c, r * 0.13, st);
 }
 
-fn app_icon(
-    p: &egui::Painter,
-    c: Pos2,
-    r: f32,
-    item: AppItem,
-    grid: GridMode,
-    st_hidden: (bool, bool, bool),
-) {
+fn app_icon(p: &egui::Painter, c: Pos2, r: f32, item: AppItem) {
     let s = r * 0.42;
     let st = Stroke::new(r * 0.09, INKY);
     let line = |pts: &[Vec2]| {
         p.add(Shape::line(pts.iter().map(|v| c + *v * s).collect(), st));
     };
     match item {
-        AppItem::ShowTools | AppItem::ShowPanel | AppItem::ShowBar => {
-            // An eye (struck through when hidden), over what it is for.
-            let hidden = match item {
-                AppItem::ShowTools => st_hidden.0,
-                AppItem::ShowPanel => st_hidden.1,
-                _ => st_hidden.2,
-            };
-            let eye_c = c + vec2(0.0, -0.25) * s;
-            line(&[
-                vec2(-0.9, -0.25),
-                vec2(-0.45, -0.6),
-                vec2(0.0, -0.7),
-                vec2(0.45, -0.6),
-                vec2(0.9, -0.25),
-            ]);
-            line(&[
-                vec2(-0.9, -0.25),
-                vec2(-0.45, 0.1),
-                vec2(0.0, 0.2),
-                vec2(0.45, 0.1),
-                vec2(0.9, -0.25),
-            ]);
-            p.circle_stroke(eye_c, s * 0.22, st);
-            if hidden {
-                line(&[vec2(-0.8, 0.3), vec2(0.8, -0.8)]);
-            }
-            match item {
-                AppItem::ShowTools => {
-                    p.circle_stroke(c + vec2(0.0, 0.7) * s, s * 0.28, st);
-                }
-                AppItem::ShowPanel => {
-                    line(&[
-                        vec2(-0.45, 0.45),
-                        vec2(0.45, 0.45),
-                        vec2(0.45, 1.0),
-                        vec2(-0.45, 1.0),
-                        vec2(-0.45, 0.45),
-                    ]);
-                }
-                _ => {
-                    for x in [-0.6, -0.2, 0.2, 0.6] {
-                        let r = Rect::from_center_size(c + vec2(x, 0.75) * s, Vec2::splat(s * 0.3));
-                        p.rect_stroke(r, 1.5, st, egui::StrokeKind::Middle);
-                    }
-                }
-            }
-        }
-        AppItem::Plugins => {
-            // A puzzle piece.
-            line(&[
-                vec2(-0.8, -0.3),
-                vec2(-0.8, 0.85),
-                vec2(0.8, 0.85),
-                vec2(0.8, -0.3),
-                vec2(0.25, -0.3),
-            ]);
-            line(&[vec2(-0.25, -0.3), vec2(-0.8, -0.3)]);
-            p.circle_stroke(c + vec2(0.0, -0.55) * s, s * 0.3, st);
-        }
-        AppItem::LayoutMenu => {
-            // Four tiles: a layout.
-            p.rect_stroke(
-                Rect::from_min_max(c + vec2(-0.9, -0.9) * s, c + vec2(-0.1, -0.1) * s),
-                2.0,
-                st,
-                egui::StrokeKind::Middle,
-            );
-            p.rect_stroke(
-                Rect::from_min_max(c + vec2(0.1, -0.9) * s, c + vec2(0.9, -0.1) * s),
-                2.0,
-                st,
-                egui::StrokeKind::Middle,
-            );
-            p.rect_stroke(
-                Rect::from_min_max(c + vec2(-0.9, 0.1) * s, c + vec2(0.9, 0.9) * s),
-                2.0,
-                st,
-                egui::StrokeKind::Middle,
-            );
-        }
         AppItem::Pages => {
             // A stack of pages.
             line(&[vec2(-0.55, -0.95), vec2(0.75, -0.95), vec2(0.75, 0.55)]);
@@ -6616,38 +6259,6 @@ fn app_icon(
                 vec2(0.95, 0.9),
                 vec2(0.3, 0.9),
                 vec2(0.3, -0.9),
-            ]);
-        }
-        AppItem::Connect => {
-            // A plug going into a socket.
-            p.rect_stroke(
-                Rect::from_center_size(c + vec2(0.45, 0.0) * s, vec2(0.7, 1.1) * s),
-                2.0,
-                st,
-                egui::StrokeKind::Middle,
-            );
-            line(&[vec2(-0.95, 0.0), vec2(-0.3, 0.0)]);
-            line(&[vec2(-0.3, -0.35), vec2(0.1, -0.35)]);
-            line(&[vec2(-0.3, 0.35), vec2(0.1, 0.35)]);
-            line(&[vec2(-0.3, -0.5), vec2(-0.3, 0.5)]);
-        }
-        AppItem::Live => {
-            // Two people.
-            p.circle_stroke(c + vec2(-0.4, -0.35) * s, s * 0.3, st);
-            p.circle_stroke(c + vec2(0.45, -0.25) * s, s * 0.26, st);
-            line(&[
-                vec2(-0.95, 0.85),
-                vec2(-0.85, 0.25),
-                vec2(-0.4, 0.1),
-                vec2(0.05, 0.25),
-                vec2(0.15, 0.85),
-            ]);
-            line(&[
-                vec2(0.3, 0.75),
-                vec2(0.4, 0.3),
-                vec2(0.75, 0.2),
-                vec2(0.95, 0.35),
-                vec2(1.0, 0.75),
             ]);
         }
         AppItem::Folder => {
@@ -6698,57 +6309,6 @@ fn app_icon(
                 vec2(0.9, 0.9),
                 vec2(0.9, 0.3),
             ]);
-        }
-        AppItem::Dark => {
-            // A crescent moon.
-            p.circle_filled(c, s * 0.85, INKY);
-            p.circle_filled(c + vec2(0.45, -0.35) * s, s * 0.72, FACE);
-        }
-        AppItem::RadialBar => {
-            // A quarter fan of slots around a corner button.
-            p.circle_stroke(c + vec2(0.7, 0.7) * s, s * 0.32, st);
-            for k in 0..4 {
-                let a = PI + FRAC_PI_2 * k as f32 / 3.0;
-                let q = c + vec2(0.7, 0.7) * s + Vec2::angled(a) * s * 1.25;
-                let rr = Rect::from_center_size(q, Vec2::splat(s * 0.42));
-                p.rect_stroke(rr, 2.0, st, egui::StrokeKind::Middle);
-            }
-        }
-        AppItem::Hotkeys => {
-            // A keyboard.
-            line(&[
-                vec2(-1.0, -0.6),
-                vec2(1.0, -0.6),
-                vec2(1.0, 0.6),
-                vec2(-1.0, 0.6),
-                vec2(-1.0, -0.6),
-            ]);
-            for y in [-0.25, 0.1] {
-                for x in [-0.65, -0.3, 0.05, 0.4, 0.7] {
-                    p.circle_filled(c + vec2(x, y) * s, r * 0.045, INKY);
-                }
-            }
-            line(&[vec2(-0.45, 0.38), vec2(0.45, 0.38)]);
-        }
-        AppItem::Layout => {
-            // Four tiles, one lifted and moving.
-            for (x, y) in [(-0.95, -0.95), (0.15, -0.95), (-0.95, 0.15)] {
-                line(&[
-                    vec2(x, y),
-                    vec2(x + 0.8, y),
-                    vec2(x + 0.8, y + 0.8),
-                    vec2(x, y + 0.8),
-                    vec2(x, y),
-                ]);
-            }
-            line(&[
-                vec2(0.3, 0.3),
-                vec2(1.0, 0.3),
-                vec2(1.0, 1.0),
-                vec2(0.3, 1.0),
-                vec2(0.3, 0.3),
-            ]);
-            line(&[vec2(0.1, 0.55), vec2(0.1, 0.1), vec2(0.55, 0.1)]);
         }
         AppItem::Symbols => {
             // A resistor's zigzag over a ground.
@@ -6872,21 +6432,6 @@ fn app_icon(
             p.circle_stroke(c + vec2(-0.2, -0.2) * s, s * 0.62, st);
             line(&[vec2(0.25, 0.25), vec2(0.95, 0.95)]);
         }
-        AppItem::Grid => {
-            // A 3x3 grid of lines or dots (whichever the next tap gives).
-            if grid == GridMode::Lines {
-                for k in [-1.0, 0.0, 1.0] {
-                    p.circle_filled(c + vec2(-0.75, k * 0.75) * s, r * 0.06, INKY);
-                    p.circle_filled(c + vec2(0.0, k * 0.75) * s, r * 0.06, INKY);
-                    p.circle_filled(c + vec2(0.75, k * 0.75) * s, r * 0.06, INKY);
-                }
-            } else {
-                for k in [-0.75, 0.0, 0.75] {
-                    line(&[vec2(-1.0, k), vec2(1.0, k)]);
-                    line(&[vec2(k, -1.0), vec2(k, 1.0)]);
-                }
-            }
-        }
         AppItem::New => {
             // A page with a folded corner and a plus.
             line(&[
@@ -6920,10 +6465,28 @@ fn app_icon(
                 vec2(-1.0, 0.8),
             ]);
         }
-        AppItem::Save => {
-            line(&[vec2(0.0, -1.0), vec2(0.0, 0.45)]);
-            line(&[vec2(-0.5, -0.05), vec2(0.0, 0.45), vec2(0.5, -0.05)]);
-            line(&[vec2(-0.85, 0.95), vec2(0.85, 0.95)]);
+        AppItem::Save | AppItem::SaveAs => {
+            // A disk; with a plus for a new file.
+            line(&[
+                vec2(-0.9, -0.9),
+                vec2(0.5, -0.9),
+                vec2(0.9, -0.5),
+                vec2(0.9, 0.9),
+                vec2(-0.9, 0.9),
+                vec2(-0.9, -0.9),
+            ]);
+            if item == AppItem::Save {
+                line(&[
+                    vec2(-0.45, 0.85),
+                    vec2(-0.45, 0.2),
+                    vec2(0.45, 0.2),
+                    vec2(0.45, 0.85),
+                ]);
+                line(&[vec2(-0.45, -0.85), vec2(-0.45, -0.4), vec2(0.3, -0.4)]);
+            } else {
+                line(&[vec2(0.0, -0.4), vec2(0.0, 0.5)]);
+                line(&[vec2(-0.45, 0.05), vec2(0.45, 0.05)]);
+            }
         }
         AppItem::Home => {
             line(&[
@@ -8108,11 +7671,13 @@ fn layout_editor(ctx: &egui::Context, st: &mut UiState) {
                     })
                 };
             let tool_r = Rect::from_center_size(g.tool, Vec2::splat(2.0 * g.r));
-            if let Some(c) = handle("tool", tool_r, &|p, r| {
-                disc(p, r.center(), g.r, FACE, false);
-                tool_icon(p, r.center(), g.r, tool, col);
-            }) {
-                lay.tool = Some(frac_of(screen, c));
+            if st.tools_from == ToolsFrom::Reticle {
+                if let Some(c) = handle("tool", tool_r, &|p, r| {
+                    disc(p, r.center(), g.r, FACE, false);
+                    tool_icon(p, r.center(), g.r, tool, col);
+                }) {
+                    lay.tool = Some(frac_of(screen, c));
+                }
             }
             let app_r = Rect::from_center_size(g.app, Vec2::splat(2.0 * g.r));
             if let Some(c) = handle("app", app_r, &|p, r| {
@@ -8126,7 +7691,8 @@ fn layout_editor(ctx: &egui::Context, st: &mut UiState) {
             let w = ((hotbar::BAR + 2) as f32 * (s + 4.0) - 4.0).min(screen.width() - 2.0 * m);
             // A column or a row, as quick_bar draws it: by the screen, or
             // as set with the rotate button.
-            let vertical = !st.radial_bar && lay.bar_is_vertical(screen.height() > screen.width());
+            let bar_on = st.tools_from == ToolsFrom::Bar;
+            let vertical = lay.bar_is_vertical(screen.height() > screen.width());
             let bar_rect = if vertical {
                 let pr = if touch { 24.0 } else { 19.0 } * ui_scale(screen).max(0.7);
                 let s = 2.0 * pr;
@@ -8157,7 +7723,7 @@ fn layout_editor(ctx: &egui::Context, st: &mut UiState) {
                 };
                 Rect::from_center_size(bar_c, vec2(w, s))
             };
-            if let Some(c) = handle("bar", bar_rect, &|p, r| {
+            let strip = |p: &egui::Painter, r: Rect| {
                 let s = r.width().min(r.height());
                 let along = if r.width() >= r.height() {
                     vec2(1.0, 0.0)
@@ -8173,11 +7739,12 @@ fn layout_editor(ctx: &egui::Context, st: &mut UiState) {
                     p.rect_filled(b, 8.0, FACE);
                     p.rect_stroke(b, 8.0, Stroke::new(1.0, EDGE), egui::StrokeKind::Middle);
                 }
-            }) {
+            };
+            if let Some(c) = bar_on.then(|| handle("bar", bar_rect, &strip)).flatten() {
                 lay.bar = Some(frac_of(screen, c));
             }
             // Rotate: turns the quick bar between a column and a row.
-            if !st.radial_bar {
+            if bar_on {
                 let rr = if touch { 15.0 } else { 12.0 };
                 let rc = if vertical {
                     // Above the column, or below it when at the top.
@@ -8262,7 +7829,7 @@ fn layout_editor(ctx: &egui::Context, st: &mut UiState) {
                 // phone the text wraps and the buttons go under it.
                 let w = (screen.width() - 2.0 * 76.0).clamp(200.0, 560.0);
                 ui.set_max_width(w);
-                let text = "Drag the controls anywhere. Fans open toward the middle.";
+                let text = "Drag the controls anywhere.";
                 let one_line = ui.fonts_mut(|f| {
                     f.layout_no_wrap(text.into(), egui::FontId::proportional(14.0), INKY)
                         .size()
@@ -9032,297 +8599,6 @@ fn layers_panel(ctx: &egui::Context, st: &mut UiState, g: &Geo, actions: &mut Ve
         });
 }
 
-fn plugins_panel(ctx: &egui::Context, st: &mut UiState, actions: &mut Vec<Action>) {
-    let screen = ctx.content_rect();
-    let w = 380.0f32.min(screen.width() - 24.0);
-    egui::Area::new(Id::new("plugins"))
-        .order(Order::Foreground)
-        .pivot(Align2::CENTER_CENTER)
-        .fixed_pos(screen.center())
-        .show(ctx, |ui| {
-            ui.style_mut().visuals = egui::Visuals::light();
-            egui::Frame::new()
-                .fill(FACE)
-                .stroke(Stroke::new(1.0, EDGE))
-                .corner_radius(12.0)
-                .inner_margin(12.0)
-                .shadow(egui::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(45) })
-                .show(ui, |ui| {
-                    ui.set_width(w);
-                    ui.horizontal(|ui| {
-                        ui.strong("Plugins");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("×").on_hover_text("Close").clicked() {
-                                st.plugins_open = false;
-                            }
-                        });
-                    });
-                    if st.plugins.is_empty() {
-                        ui.label(
-                            egui::RichText::new("No plugins yet.").small().weak(),
-                        );
-                        help(ui, "A plugin adds buttons that draw or arrange things for you; it runs sealed off, with no access to your files or the network.");
-                    }
-                    for (i, p) in st.plugins.iter().enumerate() {
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(&p.name).strong());
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("Remove").clicked() {
-                                    actions.push(Action::PluginRemove(i));
-                                }
-                            });
-                        });
-                        if !p.info.is_empty() {
-                            ui.label(egui::RichText::new(&p.info).small().weak());
-                        }
-                        if !p.asks.is_empty() {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(
-                                    egui::RichText::new(format!("Asks to use {}", p.asks.join(", ")))
-                                        .small()
-                                        .color(if p.allowed { Color32::from_rgb(30, 130, 80) } else { ACCENT }),
-                                );
-                                if p.allowed {
-                                    if ui.small_button("Stop allowing").clicked() {
-                                        actions.push(Action::PluginAllow(i, false));
-                                    }
-                                } else if ui.small_button("Allow").clicked() {
-                                    actions.push(Action::PluginAllow(i, true));
-                                }
-                            });
-                        }
-                        ui.horizontal_wrapped(|ui| {
-                            for b in &p.buttons {
-                                if ui.button(&b.label).clicked() {
-                                    actions.push(if b.place {
-                                        Action::PluginArm(i, b.id)
-                                    } else {
-                                        Action::PluginPress(i, b.id)
-                                    });
-                                }
-                            }
-                        });
-                    }
-                    let more: Vec<(usize, &String)> = st
-                        .plugins_bundled
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, (_, installed))| !installed)
-                        .map(|(i, (n, _))| (i, n))
-                        .collect();
-                    if !more.is_empty() {
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new("Comes with the app").small().weak());
-                        ui.horizontal_wrapped(|ui| {
-                            for (i, n) in more {
-                                if ui.button(format!("Install {n}")).clicked() {
-                                    actions.push(Action::PluginInstallBundled(i));
-                                }
-                            }
-                        });
-                    }
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button("Install plugin or pack…")
-                            .on_hover_text("A plugin (.wasm) adds buttons; a pack (.ogpack) adds toolbars, tools, brushes and stickers")
-                            .clicked()
-                        {
-                            actions.push(Action::PluginInstall);
-                        }
-                        if ui
-                            .button("Share my toolbars")
-                            .on_hover_text("Save your toolbars and inventory as a pack others can install")
-                            .clicked()
-                        {
-                            actions.push(Action::PackExport);
-                        }
-                    });
-                    help(ui, "Automations and other programs use the server's API instead (docs/PLUGINS.md).");
-                });
-        });
-}
-
-/// UI: what shows on screen, dark mode, the paper, and Edit layout.
-fn layout_panel(ctx: &egui::Context, st: &mut UiState, actions: &mut Vec<Action>) {
-    let screen = ctx.content_rect();
-    let w = 340.0f32.min(screen.width() - 24.0);
-    egui::Area::new(Id::new("layout_menu"))
-        .order(Order::Foreground)
-        .pivot(Align2::CENTER_CENTER)
-        .fixed_pos(screen.center())
-        .show(ctx, |ui| {
-            ui.style_mut().visuals = egui::Visuals::light();
-            egui::Frame::new()
-                .fill(FACE)
-                .stroke(Stroke::new(1.0, EDGE))
-                .corner_radius(12.0)
-                .inner_margin(12.0)
-                .shadow(egui::Shadow {
-                    offset: [0, 3],
-                    blur: 14,
-                    spread: 0,
-                    color: Color32::from_black_alpha(45),
-                })
-                .show(ui, |ui| {
-                    ui.set_width(w);
-                    ui.horizontal(|ui| {
-                        ui.strong("UI settings");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("×").on_hover_text("Close").clicked() {
-                                st.layout_open = false;
-                            }
-                        });
-                    });
-                    ui.add_space(4.0);
-                    // Whose tools and settings: this device's, or an account's.
-                    if st.profile_choices.len() > 1 {
-                        ui.label(egui::RichText::new("Tools & settings").strong());
-                        for (i, (url, label)) in st.profile_choices.clone().iter().enumerate() {
-                            let r = ui.radio(*url == st.profile_in_use, label.as_str()).on_hover_text(if url.is_empty() {
-                                "The toolbars and settings kept on this device"
-                            } else {
-                                "Your account's toolbars and settings, kept on that server: the same on every device you sign in on"
-                            });
-                            named(&r, format!("Tools from {label}"));
-                            if r.clicked() && *url != st.profile_in_use {
-                                actions.push(Action::UseProfile(i as u8));
-                            }
-                        }
-                        ui.add_space(6.0);
-                    }
-                    ui.label(egui::RichText::new("Show").strong());
-                    // Each tick changes it at once (and is remembered).
-                    let mut tick =
-                        |ui: &mut egui::Ui, on: bool, text: &str, hint: &str, a: Action| {
-                            let mut v = on;
-                            if ui.checkbox(&mut v, text).on_hover_text(hint).changed() {
-                                actions.push(a);
-                            }
-                        };
-                    tick(
-                        ui,
-                        !st.hide_tools,
-                        "Tool button",
-                        "The round button that opens the tools",
-                        Action::ShowTools,
-                    );
-                    tick(
-                        ui,
-                        !st.hide_panel,
-                        "Tool panel",
-                        "The current tool's settings",
-                        Action::ShowPanel,
-                    );
-                    tick(
-                        ui,
-                        !st.hide_bar,
-                        "Quick toolbar",
-                        "Your saved tools",
-                        Action::ShowBar,
-                    );
-                    tick(
-                        ui,
-                        st.radial_bar,
-                        "Quick toolbar as a radial menu",
-                        "A round button in the corner that fans out, instead of a bar",
-                        Action::RadialBar,
-                    );
-                    if cfg!(target_os = "android") {
-                        tick(
-                            ui,
-                            st.fullscreen,
-                            "Full screen",
-                            "Hide the status bar (swipe down from the top to show it). Applies from the next start",
-                            Action::HideBars,
-                        );
-                    }
-                    tick(
-                        ui,
-                        st.hints,
-                        "Helper text",
-                        "The how-to lines in panels and over the text box",
-                        Action::Hints,
-                    );
-                    tick(
-                        ui,
-                        st.spell,
-                        "Spell check",
-                        "Underline misspelled words while typing and offer spellings to pick (never changes a word by itself)",
-                        Action::Spell,
-                    );
-                    tick(
-                        ui,
-                        st.perf,
-                        "Show frame time",
-                        "Frames per second and how long each takes (to report slowness)",
-                        Action::Perf,
-                    );
-                    tick(
-                        ui,
-                        st.dark,
-                        "Dark mode",
-                        "Flip the whole screen dark (saved files keep their colors)",
-                        Action::Dark,
-                    );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Size").strong());
-                        ui.add_space(8.0);
-                        if ui
-                            .add_enabled(st.ui_scale > UI_SCALE_MIN + 1e-3, egui::Button::new("−"))
-                            .on_hover_text("Smaller")
-                            .clicked()
-                        {
-                            actions.push(Action::UiScale(-1));
-                        }
-                        if ui
-                            .button(format!("{:.0}%", st.ui_scale * 100.0))
-                            .on_hover_text("Back to normal size")
-                            .clicked()
-                        {
-                            actions.push(Action::UiScale(0));
-                        }
-                        if ui
-                            .add_enabled(st.ui_scale < UI_SCALE_MAX - 1e-3, egui::Button::new("+"))
-                            .on_hover_text("Bigger")
-                            .clicked()
-                        {
-                            actions.push(Action::UiScale(1));
-                        }
-                    });
-                    help(ui, "How big the buttons, menus and panels are.");
-                    ui.add_space(8.0);
-                    ui.label(egui::RichText::new("Paper").strong());
-                    ui.horizontal(|ui| {
-                        for (code, label, mode) in [
-                            (0u8, "Plain", GridMode::Off),
-                            (1, "Grid lines", GridMode::Lines),
-                            (2, "Dots", GridMode::Dots),
-                        ] {
-                            if ui.selectable_label(st.grid == mode, label).clicked()
-                                && st.grid != mode
-                            {
-                                actions.push(Action::SetGrid(code));
-                            }
-                        }
-                    });
-                    ui.add_space(10.0);
-                    if ui
-                        .button("Edit layout: move the buttons…")
-                        .on_hover_text("Drag the controls anywhere; fans open toward the middle")
-                        .clicked()
-                    {
-                        st.layout_open = false;
-                        actions.push(Action::EditLayout);
-                    }
-                    ui.add_space(8.0);
-                    ui.weak(format!("OG Paper {}", env!("CARGO_PKG_VERSION")));
-                });
-        });
-}
-
 /// "5 min ago" and such.
 fn ago(ms: u64) -> String {
     if ms == 0 {
@@ -9638,8 +8914,11 @@ fn pages_panel(ctx: &egui::Context, st: &mut UiState, actions: &mut Vec<Action>)
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button("Connect to server…").on_hover_text("Add a server's pages here by its address or link").clicked() {
-                            st.connect_open = true;
                             st.pages_open = false;
+                            st.settings.show("connect");
+                            if st.menu != Menu::App {
+                                actions.push(Action::Settings);
+                            }
                         }
                     });
                     help(ui, "Pages from a server keep a copy on this device: they reconnect whenever you open them, and what you did offline goes up.");
@@ -9680,7 +8959,6 @@ fn account_section(ui: &mut egui::Ui, st: &mut UiState, actions: &mut Vec<Action
             ui.strong("Account");
             account_choice(ui, st, actions);
         });
-        help(ui, "Optional. Keeps your pages on OG Studio or your own vault so you can get them back on any device, with a copy here too.");
         vault_form(ui, st, actions);
         account_switcher(ui, st, actions);
         if !st.account.state.is_empty() {
@@ -9742,6 +9020,7 @@ fn account_section(ui: &mut egui::Ui, st: &mut UiState, actions: &mut Vec<Action
                 {
                     actions.push(Action::Account(Op::Open(i)));
                     st.pages_open = false;
+                    st.menu = Menu::None;
                 }
             }
         });
@@ -10517,343 +9796,6 @@ fn sign_in_rows(ui: &mut egui::Ui, st: &mut UiState, actions: &mut Vec<Action>, 
     }
 }
 
-/// Connect to server: an address or a link, and (if you have one) your
-/// account there. Pages opens on it once connected.
-fn connect_panel(ctx: &egui::Context, st: &mut UiState, actions: &mut Vec<Action>) {
-    let screen = ctx.content_rect();
-    let w = 380.0f32.min(screen.width() - 24.0);
-    egui::Area::new(Id::new("connect"))
-        .order(Order::Foreground)
-        .pivot(Align2::CENTER_CENTER)
-        .fixed_pos(screen.center())
-        .show(ctx, |ui| {
-            ui.style_mut().visuals = egui::Visuals::light();
-            egui::Frame::new()
-                .fill(FACE)
-                .stroke(Stroke::new(1.0, EDGE))
-                .corner_radius(12.0)
-                .inner_margin(14.0)
-                .shadow(egui::Shadow {
-                    offset: [0, 3],
-                    blur: 14,
-                    spread: 0,
-                    color: Color32::from_black_alpha(45),
-                })
-                .show(ui, |ui| {
-                    ui.set_width(w);
-                    ui.horizontal(|ui| {
-                        ui.strong("Connect to server");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("×").on_hover_text("Close").clicked() {
-                                st.connect_open = false;
-                            }
-                        });
-                    });
-                    ui.label(
-                        egui::RichText::new(
-                            "The server's address (like paper.example.com) or the link it shows.",
-                        )
-                        .small(),
-                    );
-                    ui.add_space(4.0);
-                    let r = add_field(
-                        ui,
-                        egui::TextEdit::singleline(&mut st.connect_addr)
-                            .hint_text("Server address or link")
-                            .desired_width(w),
-                    );
-                    if !st.connect_focused {
-                        r.request_focus();
-                        st.connect_focused = true;
-                    }
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new("Your account there (optional: to draw and organise)")
-                            .small()
-                            .weak(),
-                    );
-                    add_field(
-                        ui,
-                        egui::TextEdit::singleline(&mut st.sign_in.0)
-                            .hint_text("User name")
-                            .desired_width(w),
-                    );
-                    let pw = add_field(
-                        ui,
-                        egui::TextEdit::singleline(&mut st.sign_in.1)
-                            .hint_text("Password")
-                            .password(true)
-                            .desired_width(w),
-                    );
-                    let enter = pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        let go = ui.add(
-                            egui::Button::new(egui::RichText::new("Connect").color(Color32::WHITE))
-                                .fill(Color32::from_rgb(200, 40, 90)),
-                        );
-                        if (go.clicked() || enter) && !st.connect_addr.trim().is_empty() {
-                            actions.push(Action::ConnectServer);
-                        }
-                        if ui.button("Cancel").clicked() {
-                            st.connect_open = false;
-                        }
-                    });
-                });
-        });
-}
-
-/// Share live: host this canvas or join one, who is here, the links.
-fn live_panel(ctx: &egui::Context, st: &mut UiState, actions: &mut Vec<Action>) {
-    let screen = ctx.content_rect();
-    let w = 400.0f32.min(screen.width() - 24.0);
-    let web = cfg!(target_arch = "wasm32");
-    egui::Area::new(Id::new("live"))
-        .order(Order::Foreground)
-        .pivot(Align2::CENTER_CENTER)
-        .fixed_pos(screen.center())
-        .show(ctx, |ui| {
-            ui.style_mut().visuals = egui::Visuals::light();
-            egui::Frame::new()
-                .fill(FACE)
-                .stroke(Stroke::new(1.0, EDGE))
-                .corner_radius(12.0)
-                .inner_margin(12.0)
-                .shadow(egui::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(45) })
-                .show(ui, |ui| {
-                    ui.set_width(w);
-                    ui.horizontal(|ui| {
-                        ui.strong("Share live");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("×").on_hover_text("Close").clicked() {
-                                st.live_open = false;
-                            }
-                        });
-                    });
-                    // Your name.
-                    let name = st.name_text.get_or_insert_with(crate::presence::my_name);
-                    ui.horizontal(|ui| {
-                        ui.label("Your name");
-                        let r = add_field(ui,egui::TextEdit::singleline(name).desired_width(180.0));
-                        if r.lost_focus() {
-                            actions.push(Action::SetName);
-                        }
-                    });
-                    ui.separator();
-                    match st.live.clone() {
-                        None => {
-                            ui.label(
-                                egui::RichText::new(
-                                    "Draw together: host this canvas so others join with a link, or join someone's.",
-                                )
-                                .small(),
-                            );
-                            ui.add_space(4.0);
-                            if web {
-                                if ui
-                                    .button("Host in this browser (no server)")
-                                    .on_hover_text("Invite people with one-time links; keep this tab open")
-                                    .clicked()
-                                {
-                                    actions.push(Action::RtcPanel);
-                                }
-                                help(ui, "A server host (desktop app or og-paper --serve) lets people come and go any time.");
-                            } else if ui
-                                .button("Host this canvas")
-                                .on_hover_text("Others join with a link; everyone keeps a copy")
-                                .clicked()
-                            {
-                                actions.push(Action::HostStart);
-                            }
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new("Or through a relay (keeps changes for people who come and go; it cannot read them):")
-                                    .small(),
-                            );
-                            let relay = st.relay_text.get_or_insert_with(|| {
-                                crate::prefs::load()
-                                    .get("relay")
-                                    .cloned()
-                                    .unwrap_or_else(|| "ws://localhost:8993".into())
-                            });
-                            ui.horizontal(|ui| {
-                                add_field(ui,egui::TextEdit::singleline(relay).desired_width(w - 130.0));
-                                if ui.button("Share via relay").clicked() {
-                                    actions.push(Action::RelayShare);
-                                }
-                            });
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                add_field(ui,
-                                    egui::TextEdit::singleline(&mut st.join_text)
-                                        .hint_text("Paste a link (ws://… or …#join=…)")
-                                        .desired_width(w - 70.0),
-                                );
-                                if ui.button("Join").clicked() && !st.join_text.trim().is_empty() {
-                                    actions.push(Action::Join);
-                                }
-                            });
-                        }
-                        Some(info) => {
-                            ui.label(egui::RichText::new(&info.state).strong());
-                            if info.view_only {
-                                ui.label(egui::RichText::new("View link: you can look around and follow, not draw.").small().weak());
-                            }
-                            if info.view_only && info.can_sign_in {
-                                ui.label(egui::RichText::new("Have an account on this server? Sign in to draw.").small());
-                                let w = ui.available_width();
-                                add_field(ui,egui::TextEdit::singleline(&mut st.sign_in.0).hint_text("User name").desired_width(w));
-                                let pw = add_field(ui,egui::TextEdit::singleline(&mut st.sign_in.1).hint_text("Password").password(true).desired_width(w));
-                                let enter = pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                if (ui.button("Sign in").clicked() || enter) && !st.sign_in.0.trim().is_empty() {
-                                    actions.push(Action::ServerSignIn);
-                                }
-                            }
-                            if info.people.is_empty() {
-                                ui.label(egui::RichText::new("Nobody else yet").small().weak());
-                            }
-                            for (peer, who) in &info.people {
-                                ui.horizontal(|ui| {
-                                    ui.label(who);
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.small_button("Follow").on_hover_text("Ride along with their view").clicked() {
-                                            actions.push(Action::GoToPeer(*peer, true));
-                                        }
-                                        if ui.small_button("Go to").clicked() {
-                                            actions.push(Action::GoToPeer(*peer, false));
-                                        }
-                                    });
-                                });
-                            }
-                            if !info.links.is_empty() {
-                                ui.add_space(6.0);
-                                for (what, link) in &info.links {
-                                    ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new(what).small());
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            if ui.small_button("Copy").clicked() {
-                                                ui.ctx().copy_text(link.clone());
-                                            }
-                                        });
-                                    });
-                                    ui.label(egui::RichText::new(link).small().monospace().weak());
-                                }
-                                help(ui, "Browsers on https pages need a wss:// address (e.g. Tailscale serve in front of this port).");
-                            }
-                            if info.hosting {
-                                ui.add_space(6.0);
-                                ui.label("When two people change the same thing apart:");
-                                ui.horizontal(|ui| {
-                                    for (code, label) in [(0u8, "Newest wins"), (1, "Host wins"), (2, "Guest wins")] {
-                                        if ui.selectable_label(info.policy == code, label).clicked() {
-                                            actions.push(Action::SetPolicy(code));
-                                        }
-                                    }
-                                });
-                            }
-                            if web && info.hosting && ui.button("Invite someone…").clicked() {
-                                actions.push(Action::RtcPanel);
-                            }
-                            ui.add_space(6.0);
-                            let can_rotate = info.hosting || (!info.links.is_empty() && !info.view_only);
-                            if can_rotate
-                                && ui
-                                    .button("New links")
-                                    .on_hover_text("Links handed out so far stop working (people need the new ones)")
-                                    .clicked()
-                            {
-                                actions.push(Action::NewLinks);
-                            }
-                            if ui
-                                .button(if info.hosting { "Stop hosting" } else { "Leave" })
-                                .clicked()
-                            {
-                                actions.push(Action::NetStop);
-                            }
-                        }
-                    }
-                });
-        });
-}
-
-fn hotkeys_panel(ctx: &egui::Context, st: &mut UiState, actions: &mut Vec<Action>) {
-    let screen = ctx.content_rect();
-    let w = 380.0f32.min(screen.width() - 24.0);
-    let mut changed = false;
-    egui::Area::new(Id::new("hotkeys"))
-        .order(Order::Foreground)
-        .pivot(Align2::CENTER_CENTER)
-        .fixed_pos(screen.center())
-        .show(ctx, |ui| {
-            ui.style_mut().visuals = egui::Visuals::light();
-            egui::Frame::new()
-                .fill(FACE)
-                .stroke(Stroke::new(1.0, EDGE))
-                .corner_radius(12.0)
-                .inner_margin(12.0)
-                .shadow(egui::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(45) })
-                .show(ui, |ui| {
-                    ui.set_width(w);
-                    ui.horizontal(|ui| {
-                        ui.strong("Hotkeys");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
-                                st.keys_open = false;
-                                st.key_capture = None;
-                            }
-                            if ui.button("Reset all").on_hover_text("Back to the default keys").clicked() {
-                                st.keys.reset();
-                                changed = true;
-                            }
-                        });
-                    });
-                    help(ui, "Tap a key to change it, then press the new key (Esc cancels, Backspace clears).");
-                    ui.add_space(4.0);
-                    let all = crate::hotkeys::bindings();
-                    egui::ScrollArea::vertical().max_height(screen.height() * 0.7).show(ui, |ui| {
-                        let mut group = "";
-                        for b in &all {
-                            if b.group != group {
-                                group = b.group;
-                                ui.add_space(6.0);
-                                ui.label(egui::RichText::new(group).strong());
-                            }
-                            ui.horizontal(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    vec2(w - 130.0, 20.0),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.set_min_width(w - 130.0);
-                                        ui.add(egui::Label::new(&b.label).truncate());
-                                    },
-                                );
-                                let waiting = st.key_capture.as_deref() == Some(b.id.as_str());
-                                let text = if waiting {
-                                    "press a key…".to_string()
-                                } else {
-                                    st.keys.keys.get(&b.id).cloned().flatten().map_or("—".to_string(), |c| c.label())
-                                };
-                                if ui.add_sized([86.0, 20.0], egui::Button::selectable(waiting, text)).clicked() {
-                                    st.key_capture = if waiting { None } else { Some(b.id.clone()) };
-                                }
-                                if ui.small_button("×").on_hover_text("No key").clicked() {
-                                    st.keys.set(&b.id, None);
-                                    changed = true;
-                                }
-                            });
-                        }
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new("Fixed keys").strong());
-                        help(ui, "1–9 quick bar slots · Alt+1–9 toolbars · [ ] cycle toolbars · Ctrl+C / X / V copy, cut, paste · \
-                                 Ctrl+A select all · Ctrl+D duplicate · Ctrl+Y redo · Delete · arrows nudge · Esc · Enter · Home · Space pan");
-                    });
-                });
-        });
-    if changed {
-        actions.push(Action::SaveKeys);
-    }
-}
-
 /// A saved view in a slot: a bookmark ribbon with the name's first letter.
 fn view_icon(p: &egui::Painter, c: Pos2, r: f32, name: &str) {
     let s = r * 0.55;
@@ -10921,290 +9863,6 @@ fn fan_backdrop(p: &egui::Painter, center: Pos2, reach: f32, open: f32) {
         let r = reach * (1.0 + 0.4 * (1.0 - t));
         let a = (open * 11.0 * (0.3 + t)).round() as u8;
         p.circle_filled(center, r, Color32::from_rgba_unmultiplied(228, 225, 218, a));
-    }
-}
-
-/// The radial toolbar: a button bottom right whose fan holds the active
-/// toolbar's slots, then the toolbar list and the bag.
-fn radial_bar(ctx: &egui::Context, st: &mut UiState, g: &Geo) {
-    let open = ctx.animate_bool_with_time(Id::new("bar_open"), st.menu == Menu::Bar, 0.12);
-    let n = st.hotbar.len();
-    // Toolbars and the bag sit on a small inner ring; the rings beyond hold
-    // only tools.
-    let slots = ring_slots(n, g.r, g.bar_arc.1);
-    // Other toolbars ticked to show: a ring each, further out.
-    let others: Vec<usize> = (0..st.toolbars.len())
-        .filter(|&k| k != st.active_bar && st.toolbars[k].shown)
-        .collect();
-    let inner = slots.iter().map(|s| s.0).fold(0.0, f32::max);
-    let step = 2.0 * g.r * 0.9 + 16.0;
-    let full = g.bar_arc.1 >= TAU - 1e-3;
-    let mut outer: Vec<(usize, usize, f32, f32)> = Vec::new(); // (bar, slot, radius, frac)
-    for (j, &k) in others.iter().enumerate() {
-        let m = st.toolbars[k].slots.len();
-        let radius = inner + (j + 1) as f32 * step;
-        for i in 0..m {
-            let frac = if full {
-                i as f32 / m as f32
-            } else if m > 1 {
-                i as f32 / (m - 1) as f32
-            } else {
-                0.5
-            };
-            outer.push((k, i, radius, frac));
-        }
-    }
-    let mut bbox = Rect::from_center_size(g.bar, Vec2::splat(2.0 * g.r));
-    let mut halo = 0.0;
-    if open > 0.0 {
-        let far = outer
-            .iter()
-            .map(|o| o.2)
-            .fold(fan_reach(&slots, g.r), |a, b| a.max(b + g.r));
-        let reach = far * open + g.r * 1.2;
-        halo = reach + g.r * 0.6;
-        bbox = bbox.union(Rect::from_center_size(
-            g.bar,
-            Vec2::splat(2.0 * (reach + 30.0)),
-        ));
-    }
-    let screen = ctx.content_rect();
-    let current = st.preset();
-    let mut changed = false;
-    egui::Area::new(Id::new("radial_bar"))
-        .order(Order::Foreground)
-        .fixed_pos(bbox.min)
-        .show(ctx, |ui| {
-            ui.set_clip_rect(screen);
-            ui.allocate_exact_size(bbox.size(), Sense::hover());
-            let p = ui.painter().clone();
-            if open > 0.0 {
-                fan_backdrop(&p, g.bar, halo, open);
-                // The slots, then on the inner ring Toolbars (which opens
-                // the inventory too) and the hold tool.
-                for i in 0..n + 2 {
-                    let (radius, frac) = if i < n {
-                        slots[i]
-                    } else if full {
-                        (g.r * 2.4, (i - n) as f32 * 0.5)
-                    } else {
-                        (g.r * 2.4, if i == n { 0.0 } else { 1.0 })
-                    };
-                    let a = g.bar_arc.0 + g.bar_arc.1 * frac;
-                    let pc = g.bar + Vec2::angled(a) * radius * open;
-                    let rr = g.r * 0.9 * open.max(0.3);
-                    let resp = ui.interact(
-                        Rect::from_center_size(pc, Vec2::splat(2.0 * rr)),
-                        Id::new(("rbar", i)),
-                        Sense::click(),
-                    );
-                    named(&resp, match i.checked_sub(n) {
-                        None => format!("Ring slot {}", i + 1),
-                        Some(0) => "Toolbars".to_string(),
-                        Some(_) => "Hold".to_string(),
-                    });
-                    let hover = resp.hovered();
-                    let label_text: String;
-                    if i < n {
-                        let item = st.hotbar[i];
-                        let on = item.is_some_and(|it| it == current);
-                        disc(&p, pc, rr, if hover { Color32::WHITE } else { FACE }, on);
-                        match item {
-                            Some(it) if it.cmd.is_some() => {
-                                cmd_icon(&p, pc, rr, it.cmd.unwrap(), st, false)
-                            }
-                            Some(it) if it.view.is_some() => {
-                                let name = it
-                                    .view
-                                    .and_then(|v| st.views.get(&v))
-                                    .map_or("View".into(), |v| v.name.clone());
-                                view_icon(&p, pc, rr, &name);
-                            }
-                            Some(it) => preset_icon(&p, pc, rr, &it, &st.egui_fonts),
-                            None => {
-                                p.text(
-                                    pc,
-                                    Align2::CENTER_CENTER,
-                                    "+",
-                                    egui::FontId::proportional(rr * 0.7),
-                                    Color32::from_gray(170),
-                                );
-                            }
-                        }
-                        p.text(
-                            pc + vec2(-rr * 0.62, -rr * 0.62),
-                            Align2::CENTER_CENTER,
-                            format!("{}", i + 1),
-                            egui::FontId::proportional(9.0),
-                            Color32::from_gray(140),
-                        );
-                        label_text = match item {
-                            Some(it) if it.view.is_some() => "View".into(),
-                            Some(it) => describe(&it),
-                            None => "Empty: save the current tool".into(),
-                        };
-                        if resp.clicked() {
-                            match item {
-                                Some(it) => {
-                                    st.apply(&it);
-                                    if !it.keeps_menu() {
-                                        st.menu = Menu::None;
-                                    }
-                                }
-                                None => {
-                                    st.hotbar[i] = Some(current);
-                                    changed = true;
-                                }
-                            }
-                        }
-                    } else if i == n {
-                        disc(
-                            &p,
-                            pc,
-                            rr,
-                            if hover { Color32::WHITE } else { FACE },
-                            st.bar_menu,
-                        );
-                        toolbars_icon(&p, pc, rr * 0.9, st.active_bar + 1);
-                        label_text = "Toolbars and inventory".into();
-                        if resp.clicked() {
-                            st.bar_menu = !st.bar_menu;
-                            st.bag_open = st.bar_menu;
-                        }
-                    } else {
-                        // The hold tool: tap to make it the main tool (or,
-                        // empty, to save the current tool there).
-                        disc(&p, pc, rr, if hover { Color32::WHITE } else { FACE }, false);
-                        p.circle_stroke(pc, rr - 3.0, Stroke::new(1.0, ACCENT));
-                        match st.hold {
-                            Some(h) => preset_icon(&p, pc, rr * 0.9, &h, &st.egui_fonts),
-                            None => {
-                                p.text(pc, Align2::CENTER_CENTER, "H", egui::FontId::proportional(rr * 0.8), ACCENT);
-                            }
-                        }
-                        label_text = match &st.hold {
-                            Some(h) => format!("Hold tool: {} (tap to make it the main tool)", describe(h)),
-                            None => "Hold tool: tap to use the current tool on right click / press and hold".into(),
-                        };
-                        if resp.clicked() {
-                            match st.hold {
-                                Some(h) => st.apply(&h),
-                                None => {
-                                    st.hold = Some(current);
-                                    changed = true;
-                                    st.message = Some(format!("Hold tool: {}", describe(&current)));
-                                }
-                            }
-                        }
-                    }
-                    if open > 0.9 && hover {
-                        label(
-                            &p,
-                            pc + Vec2::angled(a) * (rr + 16.0) + vec2(0.0, 2.0),
-                            &label_text,
-                        );
-                    }
-                }
-                // The other shown toolbars' slots, a ring each.
-                for &(k, i, radius, frac) in &outer {
-                    let a = g.bar_arc.0 + g.bar_arc.1 * frac;
-                    let pc = g.bar + Vec2::angled(a) * radius * open;
-                    let rr = g.r * 0.82 * open.max(0.3);
-                    let resp = ui.interact(
-                        Rect::from_center_size(pc, Vec2::splat(2.0 * rr)),
-                        Id::new(("rbar_o", k, i)),
-                        Sense::click(),
-                    );
-                    let hover = resp.hovered();
-                    let item = st.toolbars[k].slots[i];
-                    disc(
-                        &p,
-                        pc,
-                        rr,
-                        if hover { Color32::WHITE } else { FACE },
-                        item.is_some_and(|it| it == current),
-                    );
-                    match item {
-                        Some(it) if it.cmd.is_some() => {
-                            cmd_icon(&p, pc, rr, it.cmd.unwrap(), st, false)
-                        }
-                        Some(it) if it.view.is_some() => {
-                            let name = it
-                                .view
-                                .and_then(|v| st.views.get(&v))
-                                .map_or("View".into(), |v| v.name.clone());
-                            view_icon(&p, pc, rr, &name);
-                        }
-                        Some(it) => preset_icon(&p, pc, rr, &it, &st.egui_fonts),
-                        None => {
-                            p.text(
-                                pc,
-                                Align2::CENTER_CENTER,
-                                "+",
-                                egui::FontId::proportional(rr * 0.7),
-                                Color32::from_gray(170),
-                            );
-                        }
-                    }
-                    // Which toolbar and slot, top left.
-                    p.text(
-                        pc + vec2(-rr * 0.62, -rr * 0.62),
-                        Align2::CENTER_CENTER,
-                        format!("{}·{}", k + 1, i + 1),
-                        egui::FontId::proportional(8.5),
-                        Color32::from_gray(140),
-                    );
-                    if open > 0.9 && hover {
-                        let t = match item {
-                            Some(it) if it.view.is_some() => "View".to_string(),
-                            Some(it) => describe(&it),
-                            None => "Empty: save the current tool".into(),
-                        };
-                        label(
-                            &p,
-                            pc + Vec2::angled(a) * (rr + 16.0) + vec2(0.0, 2.0),
-                            &format!("Toolbar {}: {t}", k + 1),
-                        );
-                    }
-                    if resp.clicked() {
-                        match item {
-                            Some(it) => {
-                                st.apply(&it);
-                                if !it.keeps_menu() {
-                                    st.menu = Menu::None;
-                                }
-                            }
-                            None => {
-                                st.toolbars[k].slots[i] = Some(current);
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-            }
-            let resp = ui.interact(
-                Rect::from_center_size(g.bar, Vec2::splat(2.0 * g.r)),
-                Id::new("rbar_btn"),
-                Sense::click(),
-            );
-            named(&resp, "Toolbar ring");
-            disc(&p, g.bar, g.r, FACE, st.menu == Menu::Bar);
-            // The current tool's slot look, with the toolbar number.
-            toolbars_icon(&p, g.bar, g.r * 0.8, st.active_bar + 1);
-            if resp.clicked() {
-                st.menu = if st.menu == Menu::Bar {
-                    Menu::None
-                } else {
-                    Menu::Bar
-                };
-                if st.menu == Menu::None {
-                    st.bar_menu = false;
-                }
-            }
-            resp.on_hover_text(format!("Toolbar {} — tap to open", st.active_bar + 1));
-        });
-    if changed {
-        st.presets_dirty = true;
     }
 }
 

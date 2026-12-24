@@ -9,7 +9,7 @@
 //! switch and battery for circuits, a gear and a spring for machines. Each
 //! is a tool in the tool fan: pick it, tap the canvas, and the symbol is
 //! there, sized to the view. The app draws them (`{"add": "symbol"}`), with
-//! pins that wires join in diagram mode; Menu › Symbols has all of them.
+//! pins that wires join in diagram mode; Settings › Symbols has all of them.
 //! Build with `cargo build --release --target wasm32-unknown-unknown`.
 
 /// The tools: button id, label, symbol.
@@ -53,7 +53,7 @@ pub extern "C" fn og_manifest() -> i64 {
         .collect();
     give(format!(
         r#"{{"name": "Diagram symbols", "version": "1.0",
-            "description": "Tools that place flowchart, electrical and mechanical symbols with pins wires join (all of them: Menu › Symbols)",
+            "description": "Tools that place flowchart, electrical and mechanical symbols with pins wires join (all of them: Settings › Symbols)",
             "buttons": [{}]}}"#,
         buttons.join(", ")
     ))

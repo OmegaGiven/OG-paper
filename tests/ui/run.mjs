@@ -40,7 +40,7 @@ if (!tests.length) { console.error('no tests match'); process.exit(2); }
 await ensureWeb();
 const results = [];
 const bySize = {};
-for (const t of tests) for (const size of t.sizes || ['desktop']) {
+for (const t of tests) for (const size of (t.sizes || ['desktop']).filter(z => !process.env.UI_SIZE || z === process.env.UI_SIZE)) {
   if (onlySize && size !== onlySize) continue;
   (bySize[size] ||= []).push(t);
 }

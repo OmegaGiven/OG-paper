@@ -1,5 +1,5 @@
 // Shapes › Frame: drag out a named white page (an artboard). Its name
-// shows over it; selected, it can be renamed; Menu › Frames flies to it.
+// shows over it; selected, it can be renamed; Settings › Frames flies to it.
 export default {
   name: 'frames',
   features: ['DRAW-14'],
@@ -45,10 +45,10 @@ export default {
     await t.key('Enter');
     await t.wait(async () => (await objects()).some(o => o.kind === 'frame' && o.name === 'Cover'), 'renamed Cover');
 
-    await t.caption('Pan away, then Menu › Frames › Cover flies back');
+    await t.caption('Pan away, then Settings › Frames › Cover flies back');
     await run([{ say: 'away' }]);
     await t.wheel(t.w / 2, t.h / 2, 600, 10);
-    await t.tap('Menu');
+    await t.tap('Settings');
     await t.tap('Frames');
     await t.tap('Frame Cover');
     await t.beat(1500);

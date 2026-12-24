@@ -23,9 +23,9 @@ export default {
     const near = (p, q) => Math.abs(p[0] - q[0]) < 1 && Math.abs(p[1] - q[1]) < 1;
 
     await t.caption('Diagram mode on');
-    await t.tap('Menu');
-    await t.tap('Diagram');
-    if (await t.maybe('Views', 300)) await t.tap('Menu');
+    await t.tap('Settings');
+    await t.tap('Diagram mode');
+    await t.tap('Close settings');
     // A and C on the left, one above the other; B on the right.
     await run([
       { add: 'shape', kind: 'rect', x: -300, y: -50, w: 100, h: 100 },

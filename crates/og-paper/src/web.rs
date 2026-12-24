@@ -427,7 +427,7 @@ pub fn og_blank() {
     push(Cmd::Blank);
 }
 
-/// Set the settings fan's items from a comma-separated list of: new, open,
+/// Set the settings page's commands from a comma-separated list of: new, open,
 /// save, home, picture, bookmarks, timeline, fullscreen, tour (unknown names
 /// skipped).
 #[wasm_bindgen]
@@ -440,8 +440,8 @@ pub fn og_set_menu(items: &str) {
                 "new" => AppItem::New,
                 "open" => AppItem::Open,
                 "save" => AppItem::Save,
+                "saveas" => AppItem::SaveAs,
                 "home" => AppItem::Home,
-                "grid" => AppItem::Grid,
                 "search" => AppItem::Search,
                 "export" => AppItem::Export,
                 "paste" => AppItem::Paste,
@@ -451,22 +451,12 @@ pub fn og_set_menu(items: &str) {
                 "frames" => AppItem::Frames,
                 "rulers" => AppItem::Rulers,
                 "symbols" => AppItem::Symbols,
-                "layout" => AppItem::LayoutMenu,
-                "hotkeys" => AppItem::Hotkeys,
-                "radialbar" => AppItem::RadialBar,
                 "import" => AppItem::Import,
                 "merge" => AppItem::Merge,
                 "changes" => AppItem::Changes,
                 "folder" => AppItem::Folder,
-                "live" => AppItem::Live,
                 "pages" => AppItem::Pages,
                 "account" => AppItem::Account,
-                "connect" => AppItem::Connect,
-                "plugins" => AppItem::Plugins,
-                "dark" => AppItem::Dark,
-                "showtools" => AppItem::ShowTools,
-                "showpanel" => AppItem::ShowPanel,
-                "showbar" => AppItem::ShowBar,
                 "picture" => AppItem::Picture,
                 "bookmarks" => AppItem::Bookmarks,
                 "timeline" => AppItem::Timeline,

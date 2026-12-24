@@ -18,7 +18,9 @@ Inside `crates/og-paper/src`:
 | --- | --- |
 | `lib.rs` | `App`: state, actions, the frame loop, commands (`Cmd`), data dir |
 | `render.rs`, `*.wgsl` | drawing on the GPU |
-| `ui.rs` | every menu, panel and card (egui), incl. Pages and the account section |
+| `ui.rs` | the tools, bars, inventory, reticle, tool panel and cards (egui), incl. Pages and the account section; `ToolsFrom` says whether the bar or the reticle shows |
+| `ui/settings_page.rs` | the settings page: one long page of sections, its search bar, scrolling to and lighting up a setting |
+| `settings.rs` | every setting with the other words people use for it, and the fuzzy search over them; a new setting or command gets its line here |
 | `edit.rs`, `objects.rs`, `shapes.rs`, `textbox.rs`, … | tools and canvas objects |
 | `share.rs`, `seal.rs`, `wire.rs` | the change log, sealing (ChaCha20-Poly1305, Ed25519), frames ([SHARING.md](SHARING.md)) |
 | `net.rs` | live connections: host/guest, relay links, WebSocket client (bearer for accounts) |

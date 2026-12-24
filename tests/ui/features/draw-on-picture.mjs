@@ -90,7 +90,6 @@ export default {
     await t.drag([at(0.3, 0.14), at(0.3, 0.26)]);
     await t.wait(async () => (await t.pixel(...at(0.3, 0.215)))[0] > 240, 'the mark is gone, the picture is white there');
     await still('eraser');
-    await t.tap('Tools');
     await t.tap('Undo');
     await t.wait(async () => (await t.pixel(...at(0.3, 0.215)))[0] < 120, 'undo brings the mark back');
 

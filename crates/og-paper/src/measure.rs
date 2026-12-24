@@ -5,7 +5,7 @@
 
 //! Measuring: the selection's place, size and turn as numbers (X, Y, W, H
 //! and ° in the selection panel, typed to change them), and rulers along
-//! the top and left edges (Menu › Rulers). Both count in home-view points,
+//! the top and left edges (Settings › Rulers). Both count in home-view points,
 //! the units the page server and AIs use: x to the right and y down from
 //! the page's centre, as the home view shows it.
 

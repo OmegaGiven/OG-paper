@@ -2143,7 +2143,12 @@ mod tests {
     }
 
     fn picture(app: &App) -> u32 {
-        *app.objs.image_of.keys().next().unwrap()
+        // Grouping leaves the old copy listed, deleted.
+        *app.objs
+            .image_of
+            .keys()
+            .find(|k| !app.scene.strokes[**k as usize].deleted)
+            .unwrap()
     }
 
     /// Strokes on the page drawn above the picture.

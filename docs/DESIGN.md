@@ -46,12 +46,12 @@ Phase 0 is done ([`PHASE0.md`](PHASE0.md)); Phase 1 milestone M1 is done, plus s
 
 **Controls.** All controls are round buttons drawn by the app (egui), sized for touch on touch screens:
 
-- **Tool button** (bottom right) fans out the tools in quarter-circle rings: pen, marker, highlighter and eraser on the inner ring; select, shapes, text, picker and pan on the outer one. Fans fill rings from the inside out, so a longer menu adds a ring instead of one huge curve (the ⚙ fan does the same).
+- **Tools from** the quick bar (the default) or the **reticle**, never both (Settings › Tools from). The reticle is a round button, bottom right, that fans out undo, redo and the tools in quarter-circle rings, filled from the inside out so a longer list adds a ring; its last item opens the toolbars and inventory.
 - **Tool panel** (bottom left, in thumb reach on phones; like Excalidraw's properties panel) shows the current tool's settings, or the selection's, and stays out while you draw. Pens: stroke preview, width, pressure (pen), stroke style, opacity and the color dial (preset rings around the current color, a hue ring, an eyedropper, saturation / brightness bars). Shapes: shape picker and all the shape options above, with the dial switching between stroke, fill, or both in one color. Text: font picker (each name drawn in its own font, grouped by category, plus "Add your own font…"), size, alignment, opacity, color. Select: actions (duplicate, delete, front, back, flip, edit text / table) and the style of what is selected (pictures: opacity); changes apply when the pointer is released. Its chevron tucks it into a small sliders button that pops it back out; it starts open on wide screens and tucked on phones. New per-tool options (textures, presets) will be added as sections here.
 - **Quick bar** (bottom middle, a row higher on narrow screens, fewer slots on phones) and its inventory: see *Saved tools* above.
 - **Keyboard:** 1–9 quick-bar slots, E eraser, I picker, H pan, V select, S shapes, R / O / D / A / L rectangle / ellipse / diamond / arrow / line, T text; with a selection: Delete, Ctrl+D duplicate, Ctrl+C / Ctrl+X copy / cut; Ctrl+V pastes (the app's copy, or a picture, table or text from elsewhere); Ctrl+] / Ctrl+[ front / back, arrows nudge (Shift: 10 px), Esc deselect; Ctrl+A selects everything on screen.
-- **Undo / redo** (left of the tool button): ↩ and ↪.
-- **Settings button ⚙** (top right) fans out the canvas commands: New canvas, Open, Save copy, Insert picture, Home, and on the web Bookmarks, Timeline, Full screen and (try mode) Tour. The zoom depth is shown under it. The web page tells the app which items it offers and draws the panels (bookmark list, timeline bar, tour) as HTML.
+- **Undo / redo:** the first two extra slots of the quick bar (movable like any slot), and the front of the reticle's fan.
+- **Settings button ⚙** (top right) opens the settings page: one long page with every command and setting, files first, and a search at its top. The zoom depth is shown under the button. The web page tells the app which commands it offers and draws some panels (views, timeline, search, export, account) as HTML.
 
 ## Endless Paper teardown
 
@@ -158,7 +158,20 @@ Design targets to verify in Phase 0, not measured numbers.
 8. **Hard memory caps** — tier-sized LRU; evict on OS low-memory warnings.
 9. **Performance tests in CI** — 1M-stroke canvas, scripted zoom path, every target.
 
-**Input by form factor:** stylus = draw, finger = pan/zoom on touch devices (palm rejection, optional finger-draw); wheel/pinch/space-drag and shortcuts on desktop. Controls are the same radial fans on every form factor (see *Where it stands*), with bigger targets on touch screens.
+**Input by form factor:** stylus = draw, finger = pan/zoom on touch devices (palm rejection, optional finger-draw); wheel/pinch/space-drag and shortcuts on desktop. Controls are the same on every form factor (see *Where it stands*), with bigger targets on touch screens.
+
+## Owner decisions
+
+One short rule each: decision (owner, date, #task) [web|native|both]. A newer decision replaces an older one.
+
+- TOOL-1: The bar or the reticle, never both. The bar is the default; the reticle is a setting, off by default, and takes the bar's place. (owner, 2026-12-23, #2402) [both]
+- TOOL-2: Keep the taskbar system and its look: several toolbars, the inventory, the basic tools. (owner, 2026-12-23, #2402) [both]
+- SET-1: Settings is one long scrollable page with clear headings and everything on it; no sub pages. (owner, 2026-12-23, #2402) [both]
+- SET-2: Files come first on it: new, open, save, save as, export, import, recent. Ctrl+O opens and Ctrl+S saves. (owner, 2026-12-23, #2402) [both]
+- SET-3: Search sits at the top of settings. It is fuzzy and knows other words for each setting ("black mode", "night" and "dark theme" find Dark mode), ranks what it finds, and picking a result scrolls to the setting and lights it up. It runs on the device. (owner, 2026-12-23, #2402) [both]
+- SET-4: Every new setting or command gets its entry and its other words in `crates/og-paper/src/settings.rs`. (from SET-3, 2026-12-23, #2402) [both]
+- LOOK-1: OG Paper keeps its own icon art (nested boxes and a pink pen). (owner, global) [both]
+- LOOK-2: No helper text, tip boxes or header bar; a control sits next to what it affects; the search bar is one plain 36px bar; content clears the status bar on phones. (owner, global) [both]
 
 ## Data model and file format
 

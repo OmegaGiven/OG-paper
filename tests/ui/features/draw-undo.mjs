@@ -15,7 +15,6 @@ export default {
     await t.shot('drawn');
 
     await t.caption('Open the tool fan: undo and redo lead it');
-    await t.tap('Tools');
     await t.tap('Undo');
     await t.wait(async () => (await t.state()).undos > s1.undos, 'the stroke is undone');
     await t.shot('undone');

@@ -5,14 +5,14 @@
 
 //! Frames (artboards): Shapes › Frame drags out a named white page that
 //! sits under what is drawn on its layer. Its name shows over its top left
-//! corner; Menu › Frames lists them to fly to; selected, its name can be
+//! corner; Settings › Frames lists them to fly to; selected, its name can be
 //! changed, and Export with "only the selection" exports everything inside
 //! it, cut to it.
 
 use crate::objects::{ObjData, ObjRef};
 use crate::App;
 
-/// A frame as Menu › Frames lists it.
+/// A frame as Settings › Frames lists it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameRow {
     pub group: u32,

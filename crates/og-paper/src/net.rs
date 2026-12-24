@@ -966,7 +966,7 @@ impl App {
                 };
                 self.net_stop();
                 self.add_server(&link, None);
-                self.ui.live_open = false;
+                self.ui.close_menus();
                 self.ui.pages_open = true;
                 self.say("That's a workspace link: it's added under Pages › Workspaces. Open a page there.");
             }

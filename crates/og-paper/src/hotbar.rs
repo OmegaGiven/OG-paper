@@ -136,12 +136,6 @@ impl Preset {
         }
     }
 
-    /// Undo and redo: the menu they're picked from stays open, to step
-    /// back several times.
-    pub fn keeps_menu(&self) -> bool {
-        matches!(self.cmd, Some(SlotCmd::Undo | SlotCmd::Redo))
-    }
-
     /// A slot that runs a command.
     pub fn cmd(c: SlotCmd) -> Self {
         Self {
@@ -282,8 +276,47 @@ pub fn defaults() -> Saved {
         active: 0,
         inv,
         views: Default::default(),
-        extras: Vec::new(),
+        extras: undo_redo(),
     }
+}
+
+/// Undo and redo, one tap away past the toolbar's slots.
+fn undo_redo() -> Vec<Preset> {
+    vec![Preset::cmd(SlotCmd::Undo), Preset::cmd(SlotCmd::Redo)]
+}
+
+/// Toolbars from when undo and redo were in the reticle beside the bar get
+/// them on the bar, unless they are on it already.
+pub fn add_undo(saved: &mut Saved) {
+    let has = |c: SlotCmd| {
+        saved.extras.iter().any(|p| p.cmd == Some(c))
+            || saved
+                .bars
+                .iter()
+                .any(|b| b.slots.iter().flatten().any(|p| p.cmd == Some(c)))
+    };
+    let missing: Vec<Preset> = undo_redo()
+        .into_iter()
+        .filter(|p| p.cmd.is_some_and(|c| !has(c)))
+        .collect();
+    saved.extras.splice(0..0, missing);
+}
+
+/// The saved tools at start; once per device, with undo and redo added
+/// (taken off again, they stay off).
+pub fn load_with_undo() -> Saved {
+    let mut saved = load();
+    let mut p = crate::prefs::load();
+    if p.get("undoslots").is_none() {
+        let before = saved.extras.len();
+        add_undo(&mut saved);
+        if saved.extras.len() != before {
+            save(&saved);
+        }
+        p.insert("undoslots".into(), "added".into());
+        crate::prefs::save(&p);
+    }
+    saved
 }
 
 /// A new, empty toolbar.
@@ -705,6 +738,18 @@ mod tests {
     }
 
     #[test]
+    fn undo_and_redo_join_an_older_bar_once() {
+        let mut old = defaults();
+        old.extras = vec![Preset::tool(Tool::Picker)];
+        add_undo(&mut old);
+        let cmds: Vec<_> = old.extras.iter().map(|p| p.cmd).collect();
+        assert_eq!(cmds, [Some(SlotCmd::Undo), Some(SlotCmd::Redo), None]);
+        let before = old.clone();
+        add_undo(&mut old);
+        assert_eq!(old, before);
+    }
+
+    #[test]
     fn reads_version_1() {
         let s = decode("og-paper-hotbar 1\nh 3 eraser\ni 40 hand\n").unwrap();
         assert_eq!(s.bars.len(), 1);
@@ -761,8 +806,6 @@ mod tests {
             back.bars[0].slots[3].unwrap().cmd,
             Some(SlotCmd::Plugin(k, 1))
         );
-        assert!(!back.bars[0].slots[3].unwrap().keeps_menu());
-        assert!(Preset::cmd(SlotCmd::Undo).keeps_menu());
     }
 
     #[test]

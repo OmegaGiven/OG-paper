@@ -100,12 +100,21 @@ export async function startHub() {
   const pageLink = async (name = 'First page') => {
     const r = await fetch(`${http}/login`, { method: 'POST', redirect: 'manual', body: 'user=admin&password=password', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
     const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
-    const html = await (await fetch(`${http}/console`, { headers: { cookie } })).text();
+    // The password a server starts with only leads to changing it: change it
+    // (to the same one, which the tests sign in with).
+    let page = await fetch(`${http}/console`, { headers: { cookie } });
+    if (page.url.endsWith('/console/password')) {
+      const csrf = (await page.text()).match(/name="csrf" value="([^"]+)"/)[1];
+      await fetch(`${http}/console/password`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ csrf, old: 'password', new: 'password', again: 'password' }), headers: { cookie } });
+      page = await fetch(`${http}/console`, { headers: { cookie } });
+    }
+    const html = await page.text();
     const row = html.split('<li class="page">').find(li => li.includes(`<b>${name}</b>`));
     const m = row && row.match(/data-copy="([^"]+)"/);
     if (!m) throw new Error(`no page named ${name} on the server`);
     return m[1].replace(/&amp;/g, '&').replace(/ws:\/\/[^/]+/, `ws://127.0.0.1:${port}`);
   };
+  await pageLink();
   return { port, dir, view, url: `ws://127.0.0.1:${port}`, http, pageLink, log: () => log, stop: () => c.kill() };
 }
 
@@ -115,6 +124,32 @@ function findBrowser() {
     try { execFileSync('which', [b], { stdio: 'ignore' }); return b; } catch (e) {}
   }
   throw new Error('no Chromium-family browser found (set BROWSER)');
+}
+
+/** UI_MIRROR=1: every frame the app draws is copied, as it is drawn, to a
+ *  plain canvas over the app's own. Some headless browsers leave a WebGPU
+ *  canvas out of screenshots; this is the same pixels where they show. */
+function mirror() {
+  const real = GPUCanvasContext.prototype.getCurrentTexture;
+  let m, g;
+  GPUCanvasContext.prototype.getCurrentTexture = function () {
+    const c = this.canvas;
+    // After the app has drawn the frame, before the browser takes it away.
+    queueMicrotask(() => {
+      if (!c.isConnected) return;
+      if (!m) {
+        m = document.createElement('canvas');
+        m.className = 'ui-mirror';
+        g = m.getContext('2d', { willReadFrequently: true });
+      }
+      if (m.previousSibling !== c) c.after(m);
+      const r = c.getBoundingClientRect();
+      m.style.cssText = `position:fixed;pointer-events:none;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+      if (m.width !== c.width || m.height !== c.height) { m.width = c.width; m.height = c.height; }
+      g.drawImage(c, 0, 0);
+    });
+    return real.call(this);
+  };
 }
 
 /** A browser with one page, sized for `size`. */
@@ -127,8 +162,9 @@ export async function launch(size, { demo = false } = {}) {
   const s = sizeOf(size);
   const c = spawn(findBrowser(), [
     '--headless=new', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`,
-    `--window-size=${s.width},${s.height}`, '--enable-unsafe-webgpu', '--enable-features=Vulkan',
-    '--use-angle=vulkan', '--ignore-gpu-blocklist', ...(process.env.UI_NO_LNA ? ['--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,BlockInsecurePrivateNetworkRequests'] : []), '--hide-scrollbars', '--mute-audio',
+    `--window-size=${s.width},${s.height}`, '--enable-unsafe-webgpu', '--ignore-gpu-blocklist',
+    // UI_GPU_FLAGS: other flags for a machine whose screenshots come out blank.
+    ...(process.env.UI_GPU_FLAGS?.split(' ') ?? ['--enable-features=Vulkan', '--use-angle=vulkan']), ...(process.env.UI_NO_LNA ? ['--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,BlockInsecurePrivateNetworkRequests'] : []), '--hide-scrollbars', '--mute-audio',
     // A fake microphone that needs no permission prompt (audio clips).
     '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', 'about:blank',
   ], { stdio: process.env.UI_BROWSER_LOG ? 'inherit' : 'ignore' });
@@ -152,6 +188,7 @@ export async function launch(size, { demo = false } = {}) {
   await b.send('Page.enable');
   const { zoom, ...metrics } = s;
   await b.send('Emulation.setDeviceMetricsOverride', metrics);
+  if (process.env.UI_MIRROR) await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${mirror})()` });
   if (s.mobile) await b.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   return b;
 }
@@ -222,7 +259,14 @@ export class T {
       if (prefs != null) await this.b.eval(`localStorage.setItem('og-prefs', ${JSON.stringify(prefs)})`);
     }
     await this.b.send('Page.navigate', { url: `${WEB}${path}${hash ? '#' + hash : ''}` });
-    await this.wait(async () => (await this.stateOrNull())?.ready, 'the app starts', 30000);
+    // A headless browser's GPU process sometimes never answers: load again.
+    for (let i = 0; ; i++) {
+      try { await this.wait(async () => (await this.stateOrNull())?.ready, 'the app starts', 40000); break; } catch (e) {
+        if (i >= 3) throw e;
+        this.log('the app did not start: loading it again');
+        await this.b.send('Page.reload');
+      }
+    }
     await this.b.eval(`import('${PKG}').then(m => m.og_test_mode(true))`);
     await this.wait(async () => (await this.nodes()).length > 0, 'the app lists its widgets', 5000);
     const z = sizeOf(this.size).zoom;
@@ -260,7 +304,8 @@ export class T {
     const ok = n => named(n, label) && (!role || n.role === role) && n.w > 0;
     return this.wait(async () => {
       const all = await this.nodes();
-      if (!row) return all.find(ok);
+      // A control before plain text (the shortcuts list names commands too).
+      if (!row) return all.find(n => ok(n) && !['Label', 'TextRun'].includes(n.role)) ?? all.find(ok);
       const r = all.find(n => named(n, row) && n.w > 0);
       if (!r) return null;
       const mid = r.y + r.h / 2;
@@ -274,19 +319,26 @@ export class T {
   }
   /** Scroll until widget `label` is on screen (menus and panels scroll). */
   async reveal(label, opts = {}) {
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 40; i++) {
       const n = await this.find(label, opts);
-      const cy = n.y + n.h / 2;
+      // The settings page scrolls under its search bar, inside the screen.
+      const bar = (await this.nodes()).find(x => x.label === 'Close settings' && x.w > 0);
+      const inPage = bar && !(n.y < bar.y + bar.h && n.y + n.h > bar.y);
+      const top = inPage ? bar.y + bar.h + 6 : 0, bottom = inPage ? this.h - 36 : this.h - 8;
       // Whole on screen (positions aren't clipped by scrolling panels),
       // and settled: panels move as their contents change.
-      if (n.y >= 0 && n.y + n.h <= this.h - 8) {
+      if (n.y >= top && n.y + n.h <= bottom) {
         await sleep(120);
         const again = await this.find(label, opts);
         if (Math.abs(again.x - n.x) < 1 && Math.abs(again.y - n.y) < 1) return again;
         continue;
       }
+      // Not still being laid out: a swipe for nothing would draw.
+      await sleep(250);
+      const now = await this.find(label, opts);
+      if (Math.abs(now.x - n.x) > 1 || Math.abs(now.y - n.y) > 1) continue;
       const x = Math.min(Math.max(n.x + n.w / 2, 10), this.w - 10);
-      const up = n.y + n.h > this.h - 8; // below the screen: bring it up
+      const up = n.y + n.h > bottom; // below the screen: bring it up
       if (this.phone) {
         const [a, b] = up ? [this.h * 0.75, this.h * 0.35] : [this.h * 0.35, this.h * 0.75];
         // A steady finger drag (a quick flick of a few big jumps doesn't scroll).
@@ -295,7 +347,10 @@ export class T {
         await sleep(60);
         await this.touch('touchEnd', []);
       } else {
-        for (let k = 0; k < 4; k++) await this.b.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y: this.h / 2, deltaX: 0, deltaY: up ? 120 : -120 });
+        // The wheel goes to what is under the pointer.
+        await this.glide(x, this.h / 2);
+        const far = up ? n.y + n.h - bottom : top - n.y;
+        for (let k = 0; k < Math.min(12, Math.max(1, Math.ceil(far / 130))); k++) await this.b.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y: this.h / 2, deltaX: 0, deltaY: up ? 120 : -120 });
       }
       this.log(`scroll to ${label}`);
       await sleep(350);
@@ -429,9 +484,13 @@ export class T {
   async key(name, mods = 0) {
     const vk = { Enter: 13, Escape: 27, Backspace: 8, Tab: 9, Delete: 46 }[name] ?? name.toUpperCase().charCodeAt(0);
     const text = name.length === 1 && !mods ? name : undefined;
+    // Held down like a person does: the app follows the Ctrl key itself.
+    const ctrl = type => mods & 2 && this.b.send('Input.dispatchKeyEvent', { type, key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17, modifiers: type === 'keyUp' ? 0 : 2 });
+    await ctrl('rawKeyDown');
     await this.b.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: name, code: name.length === 1 ? 'Key' + name.toUpperCase() : name, windowsVirtualKeyCode: vk, modifiers: mods });
     if (text) await this.b.send('Input.dispatchKeyEvent', { type: 'char', text, key: name });
     await this.b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name.length === 1 ? 'Key' + name.toUpperCase() : name, windowsVirtualKeyCode: vk, modifiers: mods });
+    await ctrl('keyUp');
     this.log(`key ${mods ? 'ctrl+' : ''}${name}`);
     await this.beat(250);
   }
@@ -439,18 +498,17 @@ export class T {
   // ---- app helpers (one place to change when the app's layout moves) ----
   /** Pages, opened if it isn't. */
   async pages() {
-    if (!(await this.maybe('This device', 900))) { await this.tap('Menu'); await this.tap('Pages'); }
+    if (!(await this.maybe('This device', 900))) { await this.tap('Settings'); await this.tap('All pages'); }
   }
-  /** Menu › Connect to server: an address or link, and an account. */
+  /** Settings › Connect to server: an address or link, and an account. */
   async connect(addr, user = 'admin', password = 'password') {
-    await this.tap('Menu');
-    await this.tap('Connect to server');
-    await this.tap(await this.find('Server address or link'));
+    await this.tap('Settings');
+    await this.tap('Server address or link');
     await this.paste(addr);
     if (user) {
-      await this.tap(await this.find('User name'));
+      await this.tap('User name');
       await this.type(user);
-      await this.tap(await this.find('Password'));
+      await this.tap('Password');
       await this.type(password);
     }
     await this.tap('Connect');

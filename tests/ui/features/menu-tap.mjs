@@ -1,11 +1,11 @@
-// A tap on a menu item does what it says (it used to close the menu on
+// A tap on the settings page does what it says (it used to close the menu on
 // phones: the tap reached the canvas first). Taps the way fingers do: a
 // quick one (down and up in the same frame) and one that wobbles a little.
 export default {
   name: 'menu-tap',
   features: ['UI-01'],
   sizes: ['phone'],
-  title: 'Menu items work by tap',
+  title: 'Settings work by tap',
   async run(t) {
     const finger = async (label, how) => {
       const n = await t.reveal(label);
@@ -20,16 +20,14 @@ export default {
     };
     for (const how of ['quick', 'wobble']) {
       await t.open();
-      await t.tap('Menu');
-      await finger('UI settings', how);
+      await finger('Settings', how);
       await t.find('Dark mode', { ms: 3000 });
-      t.check(true, `${how}: UI settings opened from the menu`);
+      t.check(true, `${how}: the settings page opened`);
       await finger('Dark mode', how);
       await t.wait(async () => (await t.state()).dark, `${how}: a tap on Dark mode turns it on`);
-      t.check(await t.has('Dark mode'), `${how}: UI settings stays open after the tap`);
+      t.check(await t.has('Dark mode'), `${how}: the page stays open after the tap`);
       await finger('Dark mode', how);
       await t.wait(async () => !(await t.state()).dark, `${how}: a second tap turns it off`);
-      await t.tap('Menu');
       await finger('Search text', how);
       await t.el('.og-card[data-name="Search text"] input', 3000);
       t.check(true, `${how}: Search text opened its box`);

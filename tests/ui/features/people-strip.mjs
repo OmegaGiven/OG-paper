@@ -14,13 +14,12 @@ export default {
     const link = await hub.pageLink('First page');
     const join = async (u, name) => {
       await u.open('/app/', { prefs: `hints=off\nname=${name}\n` });
-      await u.tap('Menu');
-      await u.tap('Share live');
-      await u.tap(await u.find(/^Paste a link/));
+      await u.tap('Settings');
+      await u.tap(/^Paste a link/);
       await u.paste(link);
       await u.tap('Join');
       await u.find('Live with First page', { ms: 8000 });
-      await u.tap('Menu');
+      await u.tap('Close settings');
     };
     // Someone else, in their own browser.
     const b2 = await launch('desktop');

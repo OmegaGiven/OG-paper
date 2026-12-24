@@ -13,7 +13,7 @@ export default {
     const host = `127.0.0.1:${hub.port}`;
     await t.open();
     await t.scribble(t.w * 0.55, t.h * 0.35, t.w * 0.4);
-    await t.caption('Menu › Connect to server: its address and your account');
+    await t.caption('Settings › Connect to server: its address and your account');
     await t.connect(host);
     await t.find('First page', { ms: 8000 });
     t.check(true, 'connected by its address: Pages shows its pages');
@@ -21,7 +21,7 @@ export default {
 
     await t.caption('Select the server, then New folder');
     await t.rowAction(host, 'New folder');
-    await t.tap(await t.find('Name'));
+    await t.tap('Name');
     await t.type('Art');
     await t.tap('OK');
     await t.find('Art', { ms: 6000 });

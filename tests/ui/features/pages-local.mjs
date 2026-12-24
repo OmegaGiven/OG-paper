@@ -6,7 +6,7 @@ export default {
   title: 'Pages on this device',
   async run(t) {
     await t.open();
-    await t.caption('Menu › Pages: your pages, like files');
+    await t.caption('Settings › Pages: your pages, like files');
     await t.pages();
     await t.caption('New page, with a name');
     await t.tap('New page');

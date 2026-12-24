@@ -15,8 +15,8 @@ export default {
     await t.scribble(cx, t.h * 0.4, span);
     await t.wait(async () => (await t.state()).timeline?.n >= 2, 'two changes on the timeline');
 
-    await t.caption('Menu › Timeline: go back to the first line');
-    await t.tap('Menu');
+    await t.caption('Settings › Timeline: go back to the first line');
+    await t.tap('Settings');
     await t.tap('Timeline');
     await t.el('.og-tl .mark');
     await t.b.eval(`(() => { const r = document.querySelector('.og-tl input.hi'); r.value = 0; r.dispatchEvent(new Event('input')); })()`);
@@ -35,7 +35,7 @@ export default {
     await t.scribble(cx, t.h * 0.55, span);
 
     await t.caption('Later: Views › First line');
-    await t.tap('Menu');
+    await t.tap('Settings');
     // (The menu slides in on a phone: let it settle before tapping.)
     await t.beat(700);
     await t.tap('Views');

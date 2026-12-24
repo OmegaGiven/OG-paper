@@ -13,7 +13,7 @@
 //! account's set and switches to it, keeping this device's own set aside;
 //! a new account takes this device's set. While a server's set is in use,
 //! changes go back to it, so the next browser or device signing in gets
-//! them. UI settings › Tools & settings switches between this device's
+//! them. Settings › Whose tools switches between this device's
 //! set and each server's.
 
 use crate::App;
@@ -22,7 +22,7 @@ use crate::App;
 pub const MAX_BYTES: usize = 1 << 20;
 
 /// The settings that travel (the rest stay with the device).
-const SYNCED: [&str; 12] = [
+const SYNCED: [&str; 13] = [
     "basictools",
     "dark",
     "diagram",
@@ -35,6 +35,7 @@ const SYNCED: [&str; 12] = [
     "spell",
     "spellwords",
     "swatches",
+    "toolsfrom",
 ];
 
 /// Which set is in use: "" this device's, else a server's link URL.

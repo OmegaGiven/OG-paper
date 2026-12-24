@@ -1,6 +1,6 @@
 // Spell check, never autocorrect: the text box underlines misspelled words
 // and offers spellings (on the web, the browser's own spell check; the
-// apps have their own, see rust:ui::tests). UI settings › Spell check
+// apps have their own, see rust:ui::tests). Settings › Spell check
 // turns it off.
 export default {
   name: 'spell-check',
@@ -22,16 +22,11 @@ export default {
     await t.shot('typing');
     await t.key('Escape');
 
-    await t.caption('UI settings › Spell check off');
-    await t.tap('Menu');
-    const m = await t.find('Search text');
-    for (let i = 0; i < 4 && !(await t.has('UI settings').catch(() => false)); i++) await t.wheel(m.x + m.w / 2, m.y + m.h / 2, 500);
-    await t.wheel(m.x + m.w / 2, m.y + m.h / 2, 800);
-    await t.tap('UI settings');
+    await t.caption('Settings › Spell check off');
+    await t.tap('Settings');
     await t.tap('Spell check');
     await t.wait(async () => (await t.state()).spell === false, 'spell check off');
-    if (await t.has('Close')) await t.tap('Close');
-    else if (await t.has('Spell check')) await t.tap('×');
+    await t.tap('Close settings');
     await typeText();
     t.check(await attrs() === 'false off', `spell check off (${await attrs()})`);
   },

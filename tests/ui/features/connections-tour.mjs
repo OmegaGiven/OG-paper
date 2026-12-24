@@ -11,7 +11,7 @@ export default {
   async run(t) {
     const hub = await startHub();
     await t.open();
-    await t.caption('Menu › Connect to server: its address and your account');
+    await t.caption('Settings › Connect to server: its address and your account');
     await t.connect(hub.view);
     await t.find('First page', { ms: 8000 });
     t.check(true, 'connected: Pages shows its pages');
@@ -43,10 +43,9 @@ export default {
 
     await t.caption('Got a link to one page? Share live › Join');
     const link = await hub.pageLink('First page');
-    await t.tap('Menu');
-    await t.tap('Share live');
+    await t.tap('Settings');
     if (await t.maybe('Leave', 600)) await t.tap('Leave');
-    await t.tap(await t.find(/^Paste a link/));
+    await t.tap(/^Paste a link/);
     await t.paste(link);
     await t.tap('Join');
     await t.find(/^Live with First page/, { ms: 10000 });
@@ -54,7 +53,7 @@ export default {
 
     await t.caption('A server link in Join adds its workspace');
     await t.tap('Leave');
-    await t.tap(await t.find(/^Paste a link/));
+    await t.tap(/^Paste a link/);
     await t.paste(hub.view);
     await t.tap('Join');
     await t.find('First page', { ms: 8000 });

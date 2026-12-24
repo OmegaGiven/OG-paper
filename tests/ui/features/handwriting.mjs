@@ -23,7 +23,7 @@ export default {
       await t.drag(pts, 600);
     };
     await t.caption('Tools › Write');
-    await t.tap('Tools');
+    await t.tap('Settings');
     await t.tap('Write');
     await t.wait(async () => (await t.state()).tool === 'Write', 'the Write tool is in hand');
 
@@ -47,7 +47,6 @@ export default {
     await scribble();
     await t.wait(async () => (await objects()).some(o => o.kind === 'text' && o.text === 'Hello'), 'the writing becomes "Hello"', 6000);
     await t.shot('text');
-    await t.tap('Tools');
     await t.tap('Undo');
     await t.wait(async () => (await objects()).every(o => o.kind !== 'text'), 'undo brings the ink back');
     t.check((await t.state()).strokes === s0 + 2, `both scribbles are there (${(await t.state()).strokes})`);

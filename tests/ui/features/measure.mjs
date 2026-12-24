@@ -1,5 +1,5 @@
 // The selection's X, Y, W, H and turn in the selection panel: type a
-// number and the selection moves, resizes or turns to it. Menu › Rulers
+// number and the selection moves, resizes or turns to it. Settings › Rulers
 // shows rulers along the top and left, in the same units.
 export default {
   name: 'measure',
@@ -38,9 +38,10 @@ export default {
     await set('Width', 300);
     o = await shape();
     t.check(Math.abs(o.w - 300) < 6 && Math.abs(o.x - 50) < 3, `w is 300 (${o.x}, ${o.w})`);
-    await t.caption('Menu › Rulers');
-    await t.tap('Menu');
+    await t.caption('Settings › Rulers');
+    await t.tap('Settings');
     await t.tap('Rulers');
+    await t.tap('Close settings');
     await t.beat(300);
     await t.shot('rulers');
     // The top ruler is drawn: a light band with ticks.

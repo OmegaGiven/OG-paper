@@ -26,7 +26,6 @@ export default {
     await t.wait(async () => (await t.state()).strokes < before, 'the stroke is deleted');
     t.check((await t.state()).selected === 0 && !(await t.state()).delKnob, 'nothing selected, no button');
     await t.caption('Undo brings it back');
-    await t.tap('Tools');
     await t.tap('Undo');
     await t.wait(async () => (await t.state()).strokes === before, 'undone');
     t.check(true, 'undo restores it');

@@ -127,7 +127,7 @@ The manifest:
  "buttons": [{"id": 1, "label": "Voice note", "icon": "mic", "place": true}]}
 ```
 
-Each button is a **tool in the tool menu** (the tool button's fan, after
+Each button is a **tool in the inventory** and in the reticle's fan (after
 the app's own tools), with its `label` and an `icon`: `mic`, `puzzle`
 (the default), `star`, `grid`, `spiral`, `text` or `pin`. A button runs
 when it's picked; one with `"place": true` waits for a tap on the canvas

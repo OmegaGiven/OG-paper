@@ -1,4 +1,4 @@
-// A layer's look (Menu › Layers, under the list, for the layer in use):
+// A layer's look (Settings › Layers, under the list, for the layer in use):
 // its opacity, its blend mode, and Clip (show it only where the layer
 // under it has something). Checked on the screen's own pixels.
 export default {
@@ -17,7 +17,7 @@ export default {
     const at = async (x, y) => t.pixel(...px(x, y));
     await t.caption('A blue square on the first layer');
     await run([{ add: 'shape', kind: 'rect', x: -200, y: -60, w: 120, h: 120, fill: '#2050d0', color: '#2050d0', neat: true }]);
-    await t.tap('Menu');
+    await t.tap('Settings');
     await t.tap('Layers');
     await t.tap('New layer');
     await t.caption('A red bar on a new layer, across it');

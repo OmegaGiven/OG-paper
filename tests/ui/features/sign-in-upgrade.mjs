@@ -19,15 +19,15 @@ export default {
     t.check(true, 'opened view-only');
 
     await t.caption('...sign in there in Pages...');
-    await t.tap('Menu');
-    await t.tap('Pages');
-    await t.tap(await t.find(`127.0.0.1:${hub.port}`));
+    await t.tap('Settings');
+    await t.tap('All pages');
+    await t.tap(`127.0.0.1:${hub.port}`);
     // Typing can drop a key on a loaded machine: try the sign-in twice.
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!(await t.has('User name').catch(() => false))) await t.tap('Sign in');
       // Clear what a failed try left (else it types "adminadmin").
       const fill = async (field, text) => {
-        await t.tap(await t.find(field));
+        await t.tap(field);
         for (let i = 0; i < 16; i++) await t.key('Backspace');
         await t.type(text);
       };

@@ -10,10 +10,9 @@ export default {
   async run(t) {
     const hub = await startHub();
     await t.open();
-    await t.caption('Menu › Share live: paste the server\'s link and Join');
-    await t.tap('Menu');
-    await t.tap('Share live');
-    await t.tap(await t.find(/^Paste a link/));
+    await t.caption('Settings › Share live: paste the server\'s link and Join');
+    await t.tap('Settings');
+    await t.tap(/^Paste a link/);
     await t.paste(hub.view);
     await t.tap('Join');
     await t.caption('It is a workspace: it opens under Pages');

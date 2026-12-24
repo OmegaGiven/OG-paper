@@ -628,14 +628,14 @@ export async function start({ mode = 'app' } = {}) {
     } else say('Could not save it — is site storage blocked?');
   }
 
-  // ---- the settings fan's items (drawn by the app) ----
+  // ---- the settings page's commands (drawn by the app) ----
   const standalone = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
   const canFs = document.documentElement.requestFullscreen && !standalone;
   // A site that hosts OG Paper (accounts' pages, see og-hosted.js).
   const hostedCfg = isTry ? null : hostedConfig();
   let hosted = null;
   const syncMenu = () => {
-    const items = [...(isTry ? [] : ['account']), 'pages', 'new', 'open', 'import', 'merge', 'changes', 'folder', 'live', 'connect', 'export', 'paste', 'library', 'picture', 'search', 'bookmarks', 'timeline', 'home', 'layout', 'plugins', 'diagram', 'symbols', 'layers', 'frames', 'rulers', 'hotkeys'];
+    const items = [...(isTry ? [] : ['account']), 'pages', 'new', 'open', 'save', 'saveas', 'import', 'merge', 'changes', 'folder', 'export', 'paste', 'library', 'picture', 'search', 'bookmarks', 'timeline', 'home', 'diagram', 'symbols', 'layers', 'frames', 'rulers'];
     if (canFs && !document.fullscreenElement) items.push('fullscreen');
     if (isTry) items.push('tour');
     og_set_menu(items.join(','));
@@ -1789,13 +1789,13 @@ export async function start({ mode = 'app' } = {}) {
 
   let lastSave = 0;
   let saving = false;
-  async function autosave() {
+  async function autosave(force = false) {
     if (saving) return;
     saving = true;
     // The canvas being saved: if another one opened while the snapshot was
     // taken (or this one was taken off the device), the bytes are not its.
     const canvas = status().canvas;
-    const bytes = await snapshot(false);
+    const bytes = await snapshot(force);
     const st = status();
     if (bytes && st.canvas && st.canvas === canvas && !dropped.has(canvas) && await idbPut(isTry ? 'try' : 'page:' + st.canvas, bytes)) {
       lastSave = Date.now();
@@ -1812,6 +1812,14 @@ export async function start({ mode = 'app' } = {}) {
     }
     saving = false;
   }
+  // Save (Ctrl+S): the same save, now, and said out loud. Forced: the canvas
+  // may have nothing new since the last autosave.
+  async function saveNow() {
+    while (saving) await new Promise(r => setTimeout(r, 50));
+    lastSave = 0;
+    await autosave(true);
+    say(lastSave ? `Saved “${status().name || 'Untitled'}” in this browser` : 'Could not save — is site storage blocked?');
+  }
   setInterval(() => { if (status().dirty) autosave(); }, 2000);
   document.addEventListener('visibilitychange', () => { if (document.hidden && status().dirty) autosave(); });
 
@@ -1823,6 +1831,7 @@ export async function start({ mode = 'app' } = {}) {
       document.documentElement.classList.toggle('dark', !!s.dark);
     for (const r of JSON.parse(og_requests())) {
       if (r === 'save') download();
+      else if (r === 'savenow') saveNow();
       else if (r === 'open') openCopy();
       else if (r === 'import') { importPicker.dataset.mode = 'import'; importPicker.value = ''; importPicker.click(); }
       else if (r === 'changes') {

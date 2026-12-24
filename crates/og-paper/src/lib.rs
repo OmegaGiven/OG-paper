@@ -67,6 +67,7 @@ mod render;
 mod script;
 mod seal;
 mod search;
+mod settings;
 mod shapes;
 mod share;
 mod snapshot;
@@ -383,7 +384,7 @@ impl App {
         load_user_fonts();
         egui_ctx.set_theme(egui::Theme::Light);
         let mut ui = UiState::default();
-        ui.load_saved(hotbar::load());
+        ui.load_saved(hotbar::load_with_undo());
         apply_prefs(&mut ui, &prefs::load());
         Self {
             window: None,
@@ -1532,6 +1533,34 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             Action::SaveAs => web::emit("save"),
             #[cfg(target_arch = "wasm32")]
+            Action::Save => web::emit("savenow"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Action::Save => self.save_now(),
+            // Phones have no file dialogs: open is the list of pages, and
+            // save as a copy under a free name, open to rename there.
+            #[cfg(not(any(desktop, target_arch = "wasm32")))]
+            Action::Open => {
+                if !self.ui.pages_open {
+                    self.action(Action::PagesPanel);
+                }
+            }
+            #[cfg(not(any(desktop, target_arch = "wasm32")))]
+            Action::SaveAs => match default_path_for(&self.ui.file_name) {
+                Ok(p) => {
+                    self.save_as(p);
+                    if !self.ui.pages_open {
+                        self.action(Action::PagesPanel);
+                    }
+                    self.ui.page_rename = self
+                        .ui
+                        .local_pages
+                        .iter()
+                        .position(|p| p.current)
+                        .map(|i| (i, self.ui.local_pages[i].name.clone()));
+                }
+                Err(e) => self.say(format!("Save failed: {e}")),
+            },
+            #[cfg(target_arch = "wasm32")]
             Action::Bookmarks => web::emit("bookmarks"),
             Action::Search => {
                 #[cfg(target_arch = "wasm32")]
@@ -1543,16 +1572,11 @@ impl App {
                 }
                 self.redraw();
             }
-            Action::ShowTools | Action::ShowPanel | Action::ShowBar => {
-                let (key, flag) = match a {
-                    Action::ShowTools => ("hide_tools", &mut self.ui.hide_tools),
-                    Action::ShowPanel => ("hide_panel", &mut self.ui.hide_panel),
-                    _ => ("hide_bar", &mut self.ui.hide_bar),
-                };
-                *flag = !*flag;
-                let v = if *flag { "on" } else { "off" };
+            Action::ShowPanel => {
+                self.ui.hide_panel = !self.ui.hide_panel;
+                let v = if self.ui.hide_panel { "on" } else { "off" };
                 let mut p = prefs::load();
-                p.insert(key.into(), v.into());
+                p.insert("hide_panel".into(), v.into());
                 prefs::save(&p);
                 self.redraw();
             }
@@ -1618,21 +1642,11 @@ impl App {
                 prefs::save(&p);
                 self.redraw();
             }
-            Action::RadialBar => {
-                self.ui.radial_bar = !self.ui.radial_bar;
-                self.ui.menu = ui::Menu::None;
+            Action::SetToolsFrom(from) => {
+                self.ui.tools_from = from;
                 let mut p = prefs::load();
-                p.insert(
-                    "radialbar".into(),
-                    if self.ui.radial_bar { "on" } else { "off" }.into(),
-                );
+                p.insert("toolsfrom".into(), from.key().into());
                 prefs::save(&p);
-                self.redraw();
-            }
-            Action::Hotkeys => {
-                self.ui.keys_open = !self.ui.keys_open;
-                self.ui.key_capture = None;
-                self.ui.menu = ui::Menu::None;
                 self.redraw();
             }
             Action::SaveKeys => self.save_keys(),
@@ -1757,7 +1771,7 @@ impl App {
             }
             #[cfg(target_arch = "wasm32")]
             Action::RtcPanel => {
-                self.ui.live_open = false;
+                self.ui.close_menus();
                 web::emit("rtc");
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -1779,11 +1793,6 @@ impl App {
             Action::PortalBookmark(i) => self.portal_pick(Some(i)),
             Action::PortalGo => self.portal_go(),
             Action::PortalRetarget => self.portal_retarget(),
-            Action::PluginsPanel => {
-                self.ui.plugins_open = !self.ui.plugins_open;
-                self.ui.menu = ui::Menu::None;
-                self.plugins_to_ui();
-            }
             Action::PluginPress(p, b) => self.plugin_press(p, b, None),
             Action::ViewToExtra => {
                 self.bookmark_add(String::new());
@@ -1815,7 +1824,7 @@ impl App {
             }
             Action::PluginArm(p, b) => {
                 self.ui.plugin_tool = Some((p, b, self.ui.tool));
-                self.ui.plugins_open = false;
+                self.ui.close_menus();
                 let label = self
                     .plugins
                     .get(p)
@@ -1864,9 +1873,18 @@ impl App {
                     }
                 }
             }
-            Action::LayoutMenu => {
-                self.ui.layout_open = !self.ui.layout_open;
-                self.ui.menu = ui::Menu::None;
+            Action::Settings => {
+                let open = self.ui.menu != ui::Menu::App;
+                self.ui.close_menus();
+                self.ui.pages_open = false;
+                if open {
+                    self.ui.menu = ui::Menu::App;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.refresh_local();
+                    self.plugins_to_ui();
+                    self.account_op(account::Op::Refresh);
+                }
+                self.redraw();
             }
             Action::SetGrid(code) => {
                 self.ui.grid = match code {
@@ -1939,10 +1957,6 @@ impl App {
                     }
                 }
             }
-            Action::LivePanel => {
-                self.ui.live_open = !self.ui.live_open;
-                self.ui.menu = ui::Menu::None;
-            }
             #[cfg(not(target_arch = "wasm32"))]
             Action::HostStart => self.host_start(net::DEFAULT_PORT),
             Action::NetStop => {
@@ -1961,10 +1975,6 @@ impl App {
                 self.server_account_in(i, user.trim(), &pw);
             }
             Action::ServerLogout(i) => self.server_account_out(i),
-            Action::ConnectPanel => {
-                self.ui.connect_open = true;
-                self.ui.close_menus();
-            }
             Action::ConnectServer => {
                 let addr = self.ui.connect_addr.trim().to_string();
                 let (user, pw) = std::mem::take(&mut self.ui.sign_in);
@@ -2022,7 +2032,6 @@ impl App {
                     if self.ui.rulers { "on" } else { "off" }.into(),
                 );
                 prefs::save(&p);
-                self.ui.close_menus();
                 self.redraw();
             }
             Action::SetGeo(f) => {
@@ -2087,7 +2096,10 @@ impl App {
             Action::SaveAs => {
                 if let Some(mut p) = rfd::FileDialog::new()
                     .add_filter("OG Paper canvas", &["ogp"])
-                    .set_file_name("Untitled.ogp")
+                    .set_file_name(format!(
+                        "{}.ogp",
+                        self.ui.file_name.trim_end_matches(".ogp")
+                    ))
                     .save_file()
                 {
                     if p.extension().is_none() {
@@ -2174,9 +2186,28 @@ impl App {
             .collect();
     }
 
+    /// Save now. Changes are written as they are made, so this makes sure of
+    /// the rest (a file for a new canvas, the view) and says where it is.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_now(&mut self) {
+        self.ensure_file();
+        self.save_view();
+        self.persist_groups();
+        self.persist_share();
+        if let Some(f) = &self.file {
+            let at = f.path().display().to_string();
+            self.say(format!("Saved to {at}"));
+        }
+    }
+
     /// Save the canvas as a new file at `p` and keep working in it.
-    #[cfg(desktop)]
+    #[cfg(not(target_arch = "wasm32"))]
     fn save_as(&mut self, p: PathBuf) {
+        // Onto itself is just saving (a new file there would delete the one
+        // this canvas is kept in while it is open).
+        if self.file.as_ref().is_some_and(|f| f.path() == p) {
+            return self.save_now();
+        }
         match OgpFile::create(&p).and_then(|f| f.put_all(&self.scene).map(|_| f)) {
             Ok(f) => {
                 self.file = Some(f);
@@ -2603,14 +2634,15 @@ impl App {
             "cmd.redo" => self.action(Action::Redo),
             "cmd.new" => self.action(Action::New),
             "cmd.open" => self.action(Action::Open),
-            "cmd.save" => self.action(Action::SaveAs),
+            "cmd.save" => self.action(Action::Save),
+            "cmd.saveas" => self.action(Action::SaveAs),
             "cmd.export" => self.action(Action::Export),
             "cmd.paste" => self.action(Action::Paste),
             "cmd.picture" => self.action(Action::Picture),
             "cmd.import" => self.action(Action::Import),
             "cmd.merge" => self.action(Action::MergeCopy),
             "cmd.pages" => self.action(Action::PagesPanel),
-            "cmd.layoutmenu" => self.action(Action::LayoutMenu),
+            "cmd.layoutmenu" => self.action(Action::Settings),
             "cmd.changes" => self.action(Action::SaveChanges),
             "cmd.folder" => self.action(Action::SyncFolder),
             "cmd.search" => self.action(Action::Search),
@@ -2626,7 +2658,12 @@ impl App {
             "cmd.diagram" => self.action(Action::Diagram),
             "cmd.layout" => self.action(Action::EditLayout),
             "cmd.fullscreen" => self.action(Action::FullScreen),
-            "cmd.hotkeys" => self.action(Action::Hotkeys),
+            "cmd.hotkeys" => {
+                self.ui.settings.show("sec.keys");
+                if self.ui.menu != ui::Menu::App {
+                    self.action(Action::Settings);
+                }
+            }
             id => {
                 // A brush or texture look.
                 let Some(n) = id
@@ -3519,7 +3556,7 @@ impl App {
         if let Some(u) = self.pending_profile.take() {
             self.profile_signed_out(&u);
         }
-        if self.ui.layout_open {
+        if self.ui.menu == ui::Menu::App {
             self.ui.profile_choices = self.profile_choices();
             self.ui.profile_in_use = profile::in_use();
         }
@@ -4054,7 +4091,7 @@ pub(crate) fn apply_prefs(ui: &mut UiState, prefs: &prefs::Prefs) {
     ui.grid = ui::GridMode::from_key(prefs.get("grid").map_or("off", |s| s.as_str()));
     ui.rulers = prefs.get("rulers").is_some_and(|s| s == "on");
     ui.diagram = prefs.get("diagram").is_some_and(|v| v == "on");
-    ui.radial_bar = prefs.get("radialbar").is_some_and(|v| v == "on");
+    ui.tools_from = ui::ToolsFrom::from_prefs(prefs);
     ui.dark = prefs.get("dark").is_some_and(|v| v == "on");
     ui.hints = prefs.get("hints").is_none_or(|v| v != "off");
     // Android only, and off unless asked for: the window can't then reach
@@ -4071,9 +4108,7 @@ pub(crate) fn apply_prefs(ui: &mut UiState, prefs: &prefs::Prefs) {
         .get("uiscale")
         .and_then(|v| v.parse::<f32>().ok())
         .map_or(1.0, |v| v.clamp(ui::UI_SCALE_MIN, ui::UI_SCALE_MAX));
-    ui.hide_tools = prefs.get("hide_tools").is_some_and(|v| v == "on");
     ui.hide_panel = prefs.get("hide_panel").is_some_and(|v| v == "on");
-    ui.hide_bar = prefs.get("hide_bar").is_some_and(|v| v == "on");
     ui.layout = layout::Layout::decode(prefs.get("layout").map_or("", |s| s.as_str()));
     ui.keys = hotkeys::Keymap::load(prefs.get("keys").map_or("", |s| s.as_str()));
 }

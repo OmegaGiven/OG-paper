@@ -38,14 +38,14 @@ export default {
 
     await t.caption('Signed in as an admin: drop it on a folder');
     await t.rowAction(host, 'Sign in');
-    await t.tap(await t.find('User name'));
+    await t.tap('User name');
     await t.type('admin');
-    await t.tap(await t.find('Password'));
+    await t.tap('Password');
     await t.type('password');
     await t.tap('Sign in', { row: 'Password' });
     await t.find(/^Signed in as admin/, { ms: 8000 }).catch(() => {});
     await t.rowAction(host, 'New folder');
-    await t.tap(await t.find('Name'));
+    await t.tap('Name');
     await t.type('Art');
     await t.tap('OK');
     await t.find('Art', { ms: 6000 });

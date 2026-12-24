@@ -61,13 +61,11 @@ export default {
     await t.drag([[X(0.25), Y(0.54)], [X(0.3), Y(0.6)], [X(0.35), Y(0.62)]], 600);
     await t.shot('moved');
 
-    await t.caption('Undo and redo lead the tool fan');
+    await t.caption('Undo and redo, on the quick bar');
     s = await t.state();
-    await t.tap('Tools');
     await t.tap('Undo');
     await more('undos', 'undone', s.undos);
     await t.tap('Redo');
-    await t.tap('Tools');
 
     await t.caption('Zoom in as far as you like...');
     const z0 = (await t.state()).zoom;
@@ -83,12 +81,12 @@ export default {
     await t.shot('deep');
 
     await t.caption('Home flies back');
-    await t.tap('Menu');
+    await t.tap('Settings');
     await t.tap('Home');
     await t.wait(async () => { const st = await t.state(); return !st.flying && Math.abs(st.zoom) < 0.1; }, 'home', 10000);
 
     await t.caption('The timeline replays everything');
-    await t.tap('Menu');
+    await t.tap('Settings');
     await t.tap('Timeline');
     await t.tap(await t.el('.og-tl .play'));
     await t.beat(4000);

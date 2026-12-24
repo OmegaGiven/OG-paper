@@ -9,30 +9,18 @@ export default {
   sizes: ['desktop', 'phone'],
   title: 'Voice notes',
   async run(t) {
-    await t.open();
-    // Something named Plugins outside the menu (a message at the top that
-    // mentions it) goes first, so taps find the menu's item.
-    const named = async () => (await t.nodes()).filter(n => n.w > 0 && [n.label, n.value].includes('Plugins')).length;
-    const plugins = async () => {
-      await t.wait(async () => (await named()) === 0, 'messages gone', 8000);
-      await t.tap('Menu');
-      const m = await t.find('Search text');
-      // A desktop menu scrolls under the wheel; a phone's by dragging.
-      if (!t.phone) {
-        for (let i = 0; i < 4 && !(await t.has('Plugins').catch(() => false)); i++) await t.wheel(m.x + m.w / 2, m.y + m.h / 2, 500);
-        await t.wheel(m.x + m.w / 2, m.y + m.h / 2, 800);
-      }
-      await t.tap('Plugins');
-    };
+    // The reticle has the plugins' tools in its fan.
+    await t.open(undefined, { prefs: 'hints=off\ntoolsfrom=reticle\n' });
+    const plugins = () => t.tap('Settings');
     const recording = () => t.b.eval(`!!document.querySelector('.og-rec')`);
     // Where the note goes: right of the middle.
     const at = { x: t.w * 0.62, y: t.h * 0.4 };
 
-    await t.caption('Menu › Plugins › Install Audio notes');
+    await t.caption('Settings › Plugins › Install Audio notes');
     await plugins();
     t.check(!(await t.maybe('Install Starter kit', 300)), 'only plugins worth having come with the app');
     await t.tap('Install Audio notes');
-    await t.tap('×');
+    await t.tap('Close settings');
 
     await t.caption('Its Voice note tool is in the tool menu');
     await t.tap('Tools');
@@ -47,7 +35,7 @@ export default {
     await t.caption('Allow the microphone, then tap where the note goes');
     await plugins();
     await t.tap('Allow');
-    await t.tap('×');
+    await t.tap('Close settings');
     await t.tap('Tools');
     await t.tap('Voice note');
     await t.tap(at);
@@ -59,6 +47,9 @@ export default {
     t.check(true, 'recorded a clip where it was tapped');
 
     await t.caption('It is in the inventory\'s basic tools too: put it in a toolbar');
+    await t.tap('Settings');
+    await t.tap('Bar');
+    await t.tap('Close settings');
     await t.tap('Toolbar 1');
     await t.find('Basic Voice note');
     // Slot 1 of the main toolbar: the toolbar list's last column on a

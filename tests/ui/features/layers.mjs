@@ -1,4 +1,4 @@
-// Layers: Menu › Layers lists them top first. New layer draws above the
+// Layers: Settings › Layers lists them top first. New layer draws above the
 // rest; hide one and it isn't drawn; lock one and nothing new goes on it;
 // move one up and its drawing goes above.
 export default {
@@ -10,8 +10,8 @@ export default {
     await t.open();
     await t.caption('Draw on the first layer');
     await t.scribble(t.w * 0.45, t.h * 0.35, t.w * 0.3);
-    await t.caption('Menu › Layers › + New: draw on it');
-    await t.tap('Menu');
+    await t.caption('Settings › Layers › + New: draw on it');
+    await t.tap('Settings');
     await t.tap('Layers');
     await t.find('Layer Layer 1');
     await t.tap('New layer');

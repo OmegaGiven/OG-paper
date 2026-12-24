@@ -134,7 +134,7 @@ pub enum ObjData {
     /// Older apps read it as an invisible box (see `bundle_as_shape`).
     Bundle { geom: Geom, comp: Option<Comp> },
     /// A frame (artboard, Shapes › Frame): a named white page on the
-    /// canvas, listed in Menu › Frames to fly to and export. Older apps read
+    /// canvas, listed in Settings › Frames to fly to and export. Older apps read
     /// it as a white box (see `frame_as_shape`).
     Frame { geom: Geom, name: String },
     /// A layer's name and look (`layers::LayerFx`), kept on the layer

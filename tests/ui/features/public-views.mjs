@@ -18,7 +18,7 @@ export default {
     await t.caption('Save a view, and make it public');
     await t.wheel(t.w / 2, t.h / 2, -1200);
     await t.beat(600);
-    await t.tap('Menu');
+    await t.tap('Settings');
     await t.tap('Views');
     const card = '.og-card[data-name=Views]';
     await t.tap(await t.el(`${card} input[name=name]`));
@@ -38,7 +38,7 @@ export default {
     await friend.rowAction('First page', 'Open');
     await friend.wait(async () => (await friend.state()).shared.some(v => v.name === 'Tower'), 'the friend gets Tower', 12000);
     t.check(true, 'the public view reached the other person');
-    await friend.tap('Menu');
+    await friend.tap('Settings');
     await friend.tap('Views');
     const go = await friend.el(`${card} .og-shared li:first-child .go`);
     t.check(/by /.test(go.label), 'it shows who made it');

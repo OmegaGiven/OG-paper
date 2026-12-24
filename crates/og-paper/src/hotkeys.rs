@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // Copyright (c) 2026 OmegaGiven and contributors
 
-//! Hotkeys you can set (Settings > Hotkeys): tools, brush and texture
+//! Hotkeys you can set (Settings > Keyboard shortcuts): tools, brush and texture
 //! looks, and commands. Defaults are the keys of old; what you change is
 //! kept in the prefs store as `keys=id:combo,id:combo` (`-` = no key).
 //! A few keys stay fixed: 1-9 (quick bar), Alt+1-9, [ and ], arrows,
@@ -158,15 +158,16 @@ pub fn bindings() -> Vec<Binding> {
         ("cmd.undo", "Undo", Some("ctrl+z")),
         ("cmd.redo", "Redo", Some("ctrl+shift+z")),
         ("cmd.pages", "Pages", None),
-        ("cmd.new", "New canvas", Some("ctrl+n")),
+        ("cmd.new", "New", Some("ctrl+n")),
         ("cmd.open", "Open", Some("ctrl+o")),
-        ("cmd.save", "Save copy", Some("ctrl+s")),
+        ("cmd.save", "Save", Some("ctrl+s")),
+        ("cmd.saveas", "Save as", Some("ctrl+shift+s")),
         ("cmd.export", "Export", Some("ctrl+e")),
         ("cmd.paste", "Paste", None),
         ("cmd.picture", "Insert picture / PDF", None),
         ("cmd.import", "Import canvas", None),
         ("cmd.merge", "Merge copy", None),
-        ("cmd.changes", "Save changes since last merge", None),
+        ("cmd.changes", "Save changes only", None),
         ("cmd.folder", "Sync folder on/off", None),
         ("cmd.search", "Search text", Some("ctrl+f")),
         ("cmd.bookmarks", "Views", Some("ctrl+b")),
@@ -182,9 +183,9 @@ pub fn bindings() -> Vec<Binding> {
         ("cmd.dark", "Dark mode", None),
         ("cmd.diagram", "Diagram mode", None),
         ("cmd.layout", "Edit layout", None),
-        ("cmd.layoutmenu", "Layout window", None),
+        ("cmd.layoutmenu", "Settings", Some("ctrl+,")),
         ("cmd.fullscreen", "Full screen", Some("f11")),
-        ("cmd.hotkeys", "Hotkeys", Some("ctrl+k")),
+        ("cmd.hotkeys", "Keyboard shortcuts", Some("ctrl+k")),
     ] {
         add(id, label, "Commands", d);
     }

@@ -494,7 +494,7 @@ impl App {
         if let Some(l) = parse_link(addr).filter(|l| !l.key.is_empty()) {
             if l.url.contains("/p/") {
                 self.join(addr);
-                self.ui.connect_open = false;
+                self.ui.close_menus();
                 return;
             }
             self.connect_with_link(&format!("{}/?k={}", l.url, l.key), user, password);
@@ -546,7 +546,7 @@ impl App {
         } else {
             self.server_account_in(i, user.trim(), password);
         }
-        self.ui.connect_open = false;
+        self.ui.close_menus();
         self.ui.pages_open = true;
         self.ui.pages_sel = Some(crate::ui::PagesSel::Server(i));
         self.ui.tree_closed.remove(&format!("s{i}"));

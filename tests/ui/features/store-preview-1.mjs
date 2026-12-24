@@ -26,9 +26,9 @@ export default {
     await t.beat(400);
     await run(t, [{ get: 'objects' }]).then(r => run(t, [{ delete: r[0].objects.map(o => o.id) }]));
     await t.caption('Diagrams that stay connected');
-    await t.tap('Menu');
-    await t.tap('Diagram');
-    if (await t.maybe('Views', 300)) await t.tap('Menu');
+    await t.tap('Settings');
+    await t.tap('Diagram mode');
+    await t.tap('Close settings');
     const d = await diagram(t, { step: 250 });
     // Drag the middle box by its middle: its arrows follow.
     await t.tap('Slot 6');

@@ -7,8 +7,8 @@ export default {
   async run(t) {
     await t.open();
     await t.scribble(t.w * 0.55, t.h * 0.42, t.w * 0.4);
-    await t.caption('Menu › Views');
-    await t.tap('Menu');
+    await t.caption('Settings › Views');
+    await t.tap('Settings');
     await t.tap('Views');
     const card = '.og-card[data-name=Views]';
     const box = await t.el(`${card} input`);
@@ -32,7 +32,7 @@ export default {
     const zStart = (await t.state()).bookmarks[0].zoom;
     await t.wait(async () => { const s = await t.state(); return !s.flying && Math.abs(s.zoom - zStart) < 0.05; }, 'it flies to "Start"', 8000);
     // Small screens close the card after flying: open it again.
-    if (await t.b.eval(`document.querySelector('${card}').hidden`)) { await t.tap('Menu'); await t.tap('Views'); }
+    if (await t.b.eval(`document.querySelector('${card}').hidden`)) { await t.tap('Settings'); await t.tap('Views'); }
 
     await t.caption('Fold it into a bar: Home first, then each bookmark');
     await t.tap(await t.el(`${card} .fold`));
