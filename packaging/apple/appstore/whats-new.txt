@@ -1,1 +1,1 @@
-Menus work by tap again: items in Settings, the main menu and the toolbar menu now do what you tap instead of closing the menu.
+Settings is now one page with files first (new, open, save, export) and a search that finds a setting by other words for it. Tools come from the bar, or from the round reticle button if you prefer.
